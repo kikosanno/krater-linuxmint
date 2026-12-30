@@ -110,6 +110,19 @@ class KraterWindow(Gtk.Window):
         bg.parse("#0b0d13")
         web.set_background_color(bg)
 
+        # Lock WebView strictly to local Krater Studio loopback origin (no external browsing/trackers)
+        def on_decide_policy(_view, decision, decision_type):
+            if decision_type in (
+                WebKit2.PolicyDecisionType.NAVIGATION_ACTION,
+                WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION,
+            ):
+                uri = decision.get_navigation_action().get_request().get_uri() or ""
+                if not (uri.startswith(f"http://127.0.0.1:{PORT}") or uri.startswith("about:")):
+                    decision.ignore()
+                    return True
+            return False
+
+        web.connect("decide-policy", on_decide_policy)
         web.load_uri(URL)
         self.add(web)
 

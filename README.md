@@ -100,6 +100,10 @@ bash krater/stop.sh
 
 **Krater Studio** is completely optional. Core Krater works standalone via `bash krater/start.sh` and its built-in web UI at `http://127.0.0.1:8085` or any OpenAI/Anthropic API client.
 
+<p align="center">
+  <img src="krater/studio/preview.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox on Linux" width="760">
+</p>
+
 If you want a native dark-titlebar Linux desktop program (`Obsidian Cockpit`) with auto-starting `systemd --user` background services, live RX 7900 XTX VRAM/temperature status bar, 1-click **Free VRAM** button (great before gaming), and optional **OpenCode** local coding agent integration:
 
 ```bash

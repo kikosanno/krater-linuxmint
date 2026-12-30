@@ -1,5 +1,9 @@
 # Krater Studio (Optional Linux Desktop App)
 
+<p align="center">
+  <img src="preview.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox on Linux" width="760">
+</p>
+
 **Krater Studio** is an optional standalone desktop program for Krater on Linux Mint / Ubuntu. Core Krater does not depend on it and can always be used directly via `bash krater/start.sh` and `http://127.0.0.1:8085`.
 
 ## Features
@@ -41,9 +45,11 @@ Launch **Krater Studio** anytime from your Linux Mint / Ubuntu Application Menu 
 
 ---
 
-## Security Design
+## Security & Privacy Isolation
 
-- **Loopback-only binding:** Both Krater (`127.0.0.1:8085`), Krater Studio (`127.0.0.1:8090`), and OpenCode (`127.0.0.1:4096`) bind strictly to `127.0.0.1` and are unreachable from your LAN.
+- **Loopback-only binding:** Krater (`127.0.0.1:8085`), Krater Studio (`127.0.0.1:8090`), and OpenCode (`127.0.0.1:4096`) bind strictly to `127.0.0.1` and are unreachable from your LAN.
+- **No external network calls or third-party app reading:** `studio_app.py` and `krater_window.py` never contact external servers, never load remote fonts/CDNs, and never read data from any other AI tool or browser profile. `krater_window.py` enforces a WebKit2 navigation policy locked strictly to `http://127.0.0.1:8090`.
+- **OpenCode locked to local-only:** When `--with-opencode` is used, `krater-opencode.service` explicitly sets `OPENCODE_DISABLE_CLAUDE_CODE=1`, `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1`, `OPENCODE_DISABLE_MODELS_FETCH=1`, `OPENCODE_DISABLE_FREE_MODELS=1`, and `OPENCODE_DISABLE_AUTOUPDATE=1`, and `opencode.json` sets `"enabled_providers": ["krater"]`, `"autoupdate": false`, and `"share": "disabled"`.
 - **CSRF & Origin protection:** `studio_app.py` generates a cryptographic per-boot token (`X-Krater-Token`) and validates `Origin`, blocking cross-site requests from external web pages visited in your regular browser.
 - **Credential isolation:** OpenCode's generated server password is stored in `~/.config/krater/opencode.env` (`0600` permissions) and is never exposed on `GET` endpoints.
 - **Strict CSP & payload limits:** Enforces `Content-Security-Policy`, `X-Frame-Options: DENY`, `nosniff`, and a 32 MiB request cap.

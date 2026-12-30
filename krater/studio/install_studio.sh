@@ -122,6 +122,9 @@ if [[ -n "$OPENCODE_BIN" && -x "$OPENCODE_BIN" ]]; then
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "krater/qwen4-128k",
+  "enabled_providers": ["krater"],
+  "autoupdate": false,
+  "share": "disabled",
   "providers": {
     "krater": {
       "name": "Krater (Local RX 7900 XTX)",
@@ -151,7 +154,7 @@ EOF
     fi
     cat > "$SYSTEMD_USER_DIR/krater-opencode.service" <<EOF
 [Unit]
-Description=OpenCode Local Coding Agent Web Server (paired with Krater)
+Description=OpenCode Local Coding Agent Web Server (isolated to local Krater)
 After=network.target krater.service
 Wants=krater.service
 
@@ -159,6 +162,12 @@ Wants=krater.service
 Type=simple
 WorkingDirectory=$HOME
 Environment=PATH=$(dirname "$OPENCODE_BIN"):/usr/local/bin:/usr/bin:/bin
+Environment=OPENCODE_DISABLE_CLAUDE_CODE=1
+Environment=OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
+Environment=OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1
+Environment=OPENCODE_DISABLE_MODELS_FETCH=1
+Environment=OPENCODE_DISABLE_FREE_MODELS=1
+Environment=OPENCODE_DISABLE_AUTOUPDATE=1
 EnvironmentFile=$HOME/.config/krater/opencode.env
 ExecStart=$OPENCODE_BIN serve --hostname 127.0.0.1 --port 4096
 Restart=on-failure
