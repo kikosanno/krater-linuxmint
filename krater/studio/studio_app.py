@@ -601,6 +601,22 @@ function attachImage(e){
   for(const f of e.target.files){const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs()};r.readAsDataURL(f)}
   e.target.value="";
 }
+window.kraterAttachImage = function(dataUrl){
+  if(!dataUrl) return;
+  pendingImgs.push(dataUrl);
+  renderPendingImgs();
+  toast("Screenshot pasted!");
+};
+const chatPaneEl = document.getElementById("paneChat");
+chatPaneEl.addEventListener("dragover", e => { e.preventDefault(); });
+chatPaneEl.addEventListener("drop", e => {
+  e.preventDefault();
+  for(const f of (e.dataTransfer?.files || [])){
+    if(f.type.startsWith("image/")){
+      const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs();toast("Image attached!")};r.readAsDataURL(f);
+    }
+  }
+});
 function renderPendingImgs(){
   const el=document.getElementById("imgPrev");el.innerHTML="";
   pendingImgs.forEach((src,idx)=>{const im=document.createElement("img");im.src=src;im.title="Click to remove";im.onclick=()=>{pendingImgs.splice(idx,1);renderPendingImgs()};el.appendChild(im)});

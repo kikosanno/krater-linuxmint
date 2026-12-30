@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Native GTK3 + WebKit2 desktop window for Krater Studio with seamless dark titlebar."""
+import base64
+import json
 import os
 from pathlib import Path
 
@@ -124,7 +126,28 @@ class KraterWindow(Gtk.Window):
 
         web.connect("decide-policy", on_decide_policy)
         web.load_uri(URL)
+        self.web = web
+        self.connect("key-press-event", self._on_key_press)
         self.add(web)
+
+    def _on_key_press(self, _widget, event):
+        ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        if ctrl and event.keyval in (Gdk.KEY_v, Gdk.KEY_V):
+            cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            if cb.wait_is_image_available():
+                pixbuf = cb.wait_for_image()
+                if pixbuf is not None:
+                    ok, buf = pixbuf.save_to_bufferv("png", [], [])
+                    if ok:
+                        b64 = base64.b64encode(bytes(buf)).decode("ascii")
+                        data_url = f"data:image/png;base64,{b64}"
+                        self.web.run_javascript(
+                            f"window.kraterAttachImage && window.kraterAttachImage({json.dumps(data_url)});",
+                            None,
+                            None,
+                        )
+                        return True
+        return False
 
 
 def main():
