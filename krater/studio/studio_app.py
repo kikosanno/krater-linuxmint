@@ -153,6 +153,11 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .speed{color:var(--ok);font-weight:600}
 .copy-msg{opacity:0;transition:opacity .15s}
 .ma:hover .copy-msg{opacity:1}
+.mactions{display:flex;align-items:center;gap:6px;margin-top:4px;padding-top:8px;border-top:1px solid #1a2030;user-select:none;-webkit-user-select:none}
+.act-btn{background:transparent;border:1px solid transparent;color:var(--dim);padding:3px 8px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:all .12s}
+.act-btn:hover{background:#181f2e;border-color:var(--border2);color:var(--text)}
+.act-btn.good{background:rgba(52,211,153,.14);border-color:#34d399;color:#34d399}
+.act-btn.bad{background:rgba(248,113,113,.14);border-color:#f87171;color:#fca5a5}
 
 /* Clean Loading & Thinking indicators */
 @keyframes pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
@@ -327,6 +332,14 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 const CSRF = "__CSRF_TOKEN__";
 const storeKey = "krater_studio_chats_v1";
 let chats = JSON.parse(localStorage.getItem(storeKey) || "[]");
+// Clean up any interrupted streaming state left over from a previous window close
+chats.forEach(c => (c.messages || []).forEach(m => {
+  if (m.live) {
+    m.live = false;
+    m.status = "";
+    if (!m.text && !m.thinking) m.meta = "Interrupted — click Retry";
+  }
+}));
 let curId = chats[0]?.id || null;
 let curModel = localStorage.getItem("krater_model") || "qwen4-128k";
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
@@ -393,7 +406,13 @@ document.addEventListener("keydown", e => {
   }
 });
 
-function saveChats(){localStorage.setItem(storeKey,JSON.stringify(chats.slice(0,40)))}
+function saveChats(){
+  const clean = chats.slice(0,40).map(c => ({
+    ...c,
+    messages: c.messages.map(m => ({...m, live: false, status: ""}))
+  }));
+  localStorage.setItem(storeKey, JSON.stringify(clean));
+}
 function getCur(){let c=chats.find(x=>x.id===curId);if(!c){c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats()}return c}
 function newChat(){switchView("chat");const c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats();renderHist();renderMsgs();document.getElementById("prompt").focus()}
 function delChat(id,e){e.stopPropagation();chats=chats.filter(x=>x.id!==id);if(curId===id)curId=chats[0]?.id||null;saveChats();renderHist();renderMsgs()}
@@ -471,6 +490,45 @@ function copyReply(idx){
   const c=chats.find(x=>x.id===curId);
   if(c&&c.messages[idx]){navigator.clipboard.writeText(c.messages[idx].text||"");toast("Reply copied!")}
 }
+function forkChat(idx){
+  const c=chats.find(x=>x.id===curId);
+  if(!c) return;
+  const cloned = JSON.parse(JSON.stringify(c.messages.slice(0, idx + 1)));
+  const forked = {id: String(Date.now()), title: (c.title.replace(/ \(Fork\)$/,"") + " (Fork)").slice(0, 38), messages: cloned};
+  chats.unshift(forked);curId=forked.id;saveChats();renderHist();renderMsgs();
+  toast("Conversation forked!");
+}
+async function rateReply(idx, rating){
+  const c=chats.find(x=>x.id===curId);
+  if(!c||!c.messages[idx]) return;
+  const m=c.messages[idx];
+  m.rating = (m.rating === rating) ? null : rating;
+  saveChats();renderMsgs();
+  const prevUser = [...c.messages.slice(0, idx)].reverse().find(x=>x.role==="user");
+  try{
+    await apiFetch("/api/feedback", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        rating: m.rating || "cleared",
+        model: m.model || curModel,
+        meta: m.meta || "",
+        prompt: (prevUser?.text || "").slice(0, 400),
+        reply_preview: (m.text || "").slice(0, 400)
+      })
+    });
+  }catch(_){}
+  if(m.rating==="good") toast("Saved 👍 feedback locally");
+  else if(m.rating==="bad") toast("Saved 👎 feedback locally");
+}
+function retryReply(idx){
+  const c=chats.find(x=>x.id===curId);
+  if(!c) return;
+  if(abortCtrl){abortCtrl.abort();abortCtrl=null}
+  c.messages = c.messages.slice(0, idx);
+  saveChats();renderMsgs();
+  runGeneration(c);
+}
 
 function renderHist(){
   const el=document.getElementById("hist");el.innerHTML="";
@@ -488,13 +546,12 @@ function renderHist(){
 
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
-  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span><button class="fbtn copy-msg" style="display:none" onclick="copyReply(${idx})">Copy</button></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="abody"></div>`;
+  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyReply(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
   patchAiCard(d, m);
   return d;
 }
 function patchAiCard(d, m){
   d.querySelector(".speed").textContent=m.meta||"";
-  d.querySelector(".copy-msg").style.display=(m.text&&!m.live)?"inline-block":"none";
   const st=d.querySelector(".status-slot");
   if(m.live && !m.thinking && !m.text){
     st.innerHTML=`<div class="status-pill"><span class="pdot"></span>${esc(m.status||"Loading model into VRAM...")}</div>`;
@@ -513,6 +570,12 @@ function patchAiCard(d, m){
   }
   const body=d.querySelector(".abody");
   body.innerHTML=m.text?renderMd(m.text):"";
+  const acts=d.querySelector(".mactions");
+  if(acts){
+    acts.style.display=m.live?"none":"flex";
+    acts.querySelector(".btn-good").classList.toggle("good", m.rating==="good");
+    acts.querySelector(".btn-bad").classList.toggle("bad", m.rating==="bad");
+  }
 }
 function renderMsgs(){
   const el=document.getElementById("messages");
@@ -555,11 +618,21 @@ function stopGen(){if(abortCtrl){abortCtrl.abort();abortCtrl=null}}
 async function sendMsg(){
   const text=promptEl.value.trim();
   if(!text&&!pendingImgs.length) return;
+  // "Send Now": if already streaming, abort the current response cleanly and immediately send the new prompt
+  if(abortCtrl){
+    abortCtrl.abort();
+    abortCtrl=null;
+    await new Promise(r=>setTimeout(r,40));
+  }
   const c=getCur();
   if(!c.messages.length) c.title=(text||"Image chat").slice(0,34);
   c.messages.push({role:"user",text,images:[...pendingImgs]});
   promptEl.value="";promptEl.style.height="40px";pendingImgs=[];renderPendingImgs();
-  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null};
+  await runGeneration(c);
+}
+
+async function runGeneration(c){
+  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,rating:null};
   c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
   const msgsEl=document.getElementById("messages");
   const aiCard=msgsEl.lastElementChild;
@@ -590,9 +663,10 @@ async function sendMsg(){
   const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
   if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
 
-  abortCtrl=new AbortController();
+  const myCtrl=new AbortController();
+  abortCtrl=myCtrl;
   document.getElementById("stopBtn").style.display="inline-block";
-  document.getElementById("sendBtn").disabled=true;
+  document.getElementById("sendBtn").textContent="Send Now ↵";
   const t0=performance.now();
   let tFirst=null, tLast=null, tThinkStart=null, tokCount=0, chunkCount=0;
 
@@ -605,7 +679,7 @@ async function sendMsg(){
   }, 250);
 
   try{
-    const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:abortCtrl.signal});
+    const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:myCtrl.signal});
     if(!res.ok) throw new Error("HTTP "+res.status);
     const reader=res.body.getReader(), dec=new TextDecoder();
     let buf="";
@@ -653,11 +727,17 @@ async function sendMsg(){
       document.getElementById("fSpeed").textContent=`${tps} tok/s`;
       document.getElementById("fSpeed").style.color="var(--ok)";
     }
-  }catch(err){if(err.name!=="AbortError") aiMsg.text+=`\n[Error: ${err.message}]`}
-  finally{
+  }catch(err){
+    if(err.name==="AbortError"){if(!aiMsg.text && !aiMsg.thinking) aiMsg.meta="Stopped"}
+    else aiMsg.text+=`\n[Error: ${err.message}]`;
+  }finally{
     clearInterval(waitTimer);
     aiMsg.live=false;aiMsg.status="";
-    abortCtrl=null;document.getElementById("stopBtn").style.display="none";document.getElementById("sendBtn").disabled=false;
+    if(abortCtrl===myCtrl){
+      abortCtrl=null;
+      document.getElementById("stopBtn").style.display="none";
+      document.getElementById("sendBtn").textContent="Send ↵";
+    }
     saveChats();
     if(aiCard && aiCard.isConnected) patchAiCard(aiCard, aiMsg);
     else renderMsgs();
@@ -850,6 +930,21 @@ class Handler(BaseHTTPRequestHandler):
                 start_new_session=True,
             )
             self._send_json({"ok": True})
+        elif parsed.path == "/api/feedback":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 65536:
+                self._send_json({"error": "invalid payload"}, 400)
+                return
+            try:
+                entry = json.loads(self.rfile.read(length).decode("utf-8"))
+                fb_dir = Path.home() / ".config/krater"
+                fb_dir.mkdir(parents=True, exist_ok=True)
+                fb_file = fb_dir / "feedback.jsonl"
+                with open(fb_file, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
         elif parsed.path == "/api/opencode-token":
             self._send_json({"password": read_opencode_password()})
         elif parsed.path == "/api/service":
