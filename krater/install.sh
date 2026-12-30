@@ -37,6 +37,16 @@ fi
     echo "Krater needs 64-bit Python 3.12 or newer (found $("$PYTHON_BIN" --version 2>&1))." >&2
     exit 1
 }
+"$PYTHON_BIN" -c 'import ensurepip, venv' >/dev/null 2>&1 || {
+    echo "Python venv module is missing. Install it with: sudo apt install -y python3-venv" >&2
+    exit 1
+}
+for tool in cmake ninja; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "'$tool' is missing. Install prerequisites first: sudo apt install -y git cmake ninja-build build-essential python3 python3-venv curl" >&2
+        exit 1
+    fi
+done
 
 echo "== 1/3  ROCm SDK $VERSION in $ROCM_DIR (about 9 GB)"
 if [[ ! -x "$ROCM_DIR/bin/python" ]]; then

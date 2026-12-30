@@ -35,13 +35,14 @@ export LD_LIBRARY_PATH="$SDK/lib:$SDK/lib64:${LD_LIBRARY_PATH:-}"
 
 if [[ "$DEVICE" -lt 0 ]]; then
     unset HIP_VISIBLE_DEVICES || true
+    DEVICE=""
     if [[ -x "$SDK/bin/hipInfo" ]]; then
-        DEVICE="$("$SDK/bin/hipInfo" | awk '
+        DEVICE="$("$SDK/bin/hipInfo" 2>/dev/null | awk '
             /^device#[[:space:]]+[0-9]+/ { at = $2 }
             /^gcnArchName:[[:space:]]+gfx1100/ { print at; exit }
         ')"
     elif [[ -x "$SDK/bin/rocminfo" ]]; then
-        DEVICE="$("$SDK/bin/rocminfo" | awk '
+        DEVICE="$("$SDK/bin/rocminfo" 2>/dev/null | awk '
             /^[[:space:]]+Name:[[:space:]]+/ { name = $2 }
             /^[[:space:]]+Device Type:[[:space:]]+GPU/ {
                 if (name == "gfx1100") { print gpu + 0; exit }

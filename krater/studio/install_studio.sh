@@ -81,9 +81,9 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=$REPO
-ExecStart=/usr/bin/env bash $KRATER_DIR/start.sh
-ExecStop=/usr/bin/env bash $KRATER_DIR/stop.sh
+WorkingDirectory="$REPO"
+ExecStart=/usr/bin/env bash "$KRATER_DIR/start.sh"
+ExecStop=/usr/bin/env bash "$KRATER_DIR/stop.sh"
 Restart=on-failure
 RestartSec=3
 
@@ -99,8 +99,8 @@ Wants=krater.service
 
 [Service]
 Type=simple
-WorkingDirectory=$REPO
-ExecStart=/usr/bin/python3 $STUDIO_DIR/studio_app.py
+WorkingDirectory="$REPO"
+ExecStart=/usr/bin/python3 "$STUDIO_DIR/studio_app.py"
 Restart=on-failure
 RestartSec=2
 
@@ -160,16 +160,16 @@ Wants=krater.service
 
 [Service]
 Type=simple
-WorkingDirectory=$HOME
-Environment=PATH=$(dirname "$OPENCODE_BIN"):/usr/local/bin:/usr/bin:/bin
+WorkingDirectory="$HOME"
+Environment="PATH=$(dirname "$OPENCODE_BIN"):/usr/local/bin:/usr/bin:/bin"
 Environment=OPENCODE_DISABLE_CLAUDE_CODE=1
 Environment=OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
 Environment=OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1
 Environment=OPENCODE_DISABLE_MODELS_FETCH=1
 Environment=OPENCODE_DISABLE_FREE_MODELS=1
 Environment=OPENCODE_DISABLE_AUTOUPDATE=1
-EnvironmentFile=$HOME/.config/krater/opencode.env
-ExecStart=$OPENCODE_BIN serve --hostname 127.0.0.1 --port 4096
+EnvironmentFile="$HOME/.config/krater/opencode.env"
+ExecStart="$OPENCODE_BIN" serve --hostname 127.0.0.1 --port 4096
 Restart=on-failure
 RestartSec=3
 
@@ -198,7 +198,7 @@ Version=1.0
 Type=Application
 Name=Krater Studio
 Comment=Standalone Local LLM Chatbox, Coding Agent & AMD GPU HUD
-Exec=/usr/bin/env bash $STUDIO_DIR/launch_studio.sh
+Exec=/usr/bin/env bash "$STUDIO_DIR/launch_studio.sh"
 Icon=$ICON_REF
 Terminal=false
 Categories=Development;Utility;
@@ -213,7 +213,7 @@ Version=1.0
 Type=Application
 Name=Krater Coding Agent
 Comment=Launch Local OpenCode Coding Agent Window
-Exec=/usr/bin/env bash $STUDIO_DIR/launch_agent.sh
+Exec=/usr/bin/env bash "$STUDIO_DIR/launch_agent.sh"
 Icon=$ICON_REF
 Terminal=false
 Categories=Development;IDE;
