@@ -1,0 +1,706 @@
+#!/usr/bin/env python3
+"""Krater Studio (Obsidian Cockpit) — Optional standalone local desktop chatbox,
+OpenCode Coding Agent hub, and live AMD GPU hardware status bar for Krater on Linux.
+Serves strictly on 127.0.0.1:8090 with per-boot CSRF token protection and zero external dependencies.
+"""
+import glob
+import http.client
+import json
+import os
+import secrets
+import subprocess
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
+KRATER_HOST = "127.0.0.1"
+KRATER_PORT = int(os.environ.get("KRATER_PORT", "8085"))
+OPENCODE_ENV = Path.home() / ".config/krater/opencode.env"
+CSRF_TOKEN = secrets.token_urlsafe(24)
+MAX_CHAT_BODY_BYTES = 32 * 1024 * 1024  # 32 MiB cap for multimodal base64 image requests
+ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+
+def read_gpu_stats():
+    vram_used = vram_total = 0
+    temp_c = None
+    profile = "unknown"
+    for used_p in sorted(glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")):
+        dev = Path(used_p).parent
+        try:
+            total = int((dev / "mem_info_vram_total").read_text().strip())
+            if total > 16 * 1024**3:
+                vram_used = int(Path(used_p).read_text().strip())
+                vram_total = total
+                for tp in sorted(glob.glob(str(dev / "hwmon/hwmon*/temp1_input"))):
+                    temp_c = round(int(Path(tp).read_text().strip()) / 1000.0, 1)
+                    break
+                prof_file = dev / "pp_power_profile_mode"
+                if prof_file.exists():
+                    for line in prof_file.read_text().splitlines():
+                        if "*" in line:
+                            profile = line.split(":")[0].strip().split()[-1].rstrip("*")
+                            break
+                break
+        except OSError:
+            continue
+    gov = "unknown"
+    try:
+        gov = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
+    except OSError:
+        pass
+    return {
+        "vram_used_gib": round(vram_used / (1024**3), 2),
+        "vram_total_gib": round(vram_total / (1024**3), 2),
+        "temp_c": temp_c,
+        "gpu_profile": profile,
+        "cpu_governor": gov,
+    }
+
+
+def service_active(unit: str) -> bool:
+    r = subprocess.run(
+        ["systemctl", "--user", "is-active", "--quiet", unit],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return r.returncode == 0
+
+
+def read_opencode_password() -> str:
+    if OPENCODE_ENV.exists():
+        for line in OPENCODE_ENV.read_text().splitlines():
+            if line.startswith("OPENCODE_SERVER_PASSWORD="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+ICON_SVG = (HERE / "icon.svg").read_text(encoding="utf-8")
+
+HTML_TEMPLATE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Krater Studio</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<style>
+:root {
+  --bg: #0b0d13; --rail: #090b10; --side: #0e1118; --bar: #0f121a; --foot: #0c0f16;
+  --panel: #131722; --card: #111520; --border: #1c2230; --border2: #283147;
+  --text: #e5e7eb; --muted: #94a3b8; --dim: #64748b;
+  --accent: #6366f1; --accent2: #818cf8; --accent-soft: rgba(99,102,241,.2);
+  --ok: #34d399; --err: #f87171;
+  --user-bg: #1b2234; --user-bd: #2b3550; --code-bg: #090c12;
+}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif}
+body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.wrap{flex:1;display:flex;min-height:0}
+
+/* Slim Left Icon Rail */
+.rail{width:56px;background:var(--rail);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:10px;flex-shrink:0}
+.rlogo{width:36px;height:36px;margin-bottom:4px;cursor:pointer}
+.ri{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--dim);background:#111520;border:1px solid transparent;cursor:pointer;font-size:16px;transition:all .15s}
+.ri:hover{color:var(--text);border-color:var(--border2)}
+.ri.on{background:var(--accent-soft);color:#a5b4fc;border-color:var(--accent)}
+.rail-bot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}
+
+/* Session Sidebar */
+.side{width:238px;background:var(--side);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:10px;flex-shrink:0;transition:width .18s}
+.side.collapsed{display:none}
+.newb{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:9px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
+.newb:hover{filter:brightness(1.1)}
+.sec{font-size:10.5px;color:var(--dim);font-weight:700;letter-spacing:.7px;text-transform:uppercase;margin-top:4px}
+.hist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:3px}
+.si{padding:8px 10px;border-radius:8px;font-size:12.5px;color:var(--muted);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:6px;border-left:3px solid transparent}
+.si:hover{background:#141926;color:var(--text)}
+.si.on{background:#171d2b;color:#fff;border-left-color:var(--accent)}
+.sdel{opacity:.45;border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
+.sdel:hover{opacity:1;color:var(--err)}
+.preset-box{border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px}
+.plist{display:flex;flex-direction:column;gap:4px}
+.pitem{background:#131722;border:1px solid #232a3b;color:#94a3b8;padding:7px 9px;border-radius:7px;font-size:12px;text-align:left;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.pitem:hover{border-color:#4f46e5;color:#e5e7eb}
+.pitem.on{background:rgba(99,102,241,.18);border-color:#6366f1;color:#ffffff;font-weight:600}
+.ptag{font-size:10.5px;color:#34d399;font-weight:600}
+
+/* Main Area */
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.subbar{height:42px;background:var(--bar);border-bottom:1px solid var(--border);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;flex-shrink:0;white-space:nowrap;overflow:hidden}
+.sub-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.sub-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.pill-btn{background:#161b29;border:1px solid var(--border2);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.pill-btn:hover{border-color:var(--accent);color:#fff}
+.pill-btn.on{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
+
+.pane{flex:1;display:flex;flex-direction:column;min-height:0}
+.pane.hidden{display:none}
+
+/* Chat Stream */
+.messages{flex:1;overflow-y:auto;padding:24px min(7%,64px);display:flex;flex-direction:column;gap:18px}
+.empty{margin:auto;text-align:center;max-width:480px;display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--muted)}
+.empty h2{color:#fff;font-size:20px;font-weight:700}
+.empty p{font-size:13.5px;line-height:1.6}
+.mu{align-self:flex-end;background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 15px;border-radius:14px 14px 4px 14px;max-width:76%;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.mu img{max-width:260px;border-radius:8px;margin-top:8px;display:block}
+.ma{background:var(--card);border:1px solid #1f2638;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;max-width:92%;width:100%}
+.ameta{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+.speed{color:var(--ok);font-weight:600}
+details.think{background:#0e121c;border:1px solid var(--border2);border-radius:8px;padding:7px 11px;font-size:12.5px;color:var(--muted)}
+details.think summary{cursor:pointer;font-weight:600;color:#a5b4fc}
+details.think pre{margin-top:6px;white-space:pre-wrap;font-family:inherit;line-height:1.5}
+.abody{font-size:14px;line-height:1.65;color:var(--text);word-break:break-word}
+.abody p{margin-bottom:10px}.abody p:last-child{margin-bottom:0}
+.abody code{background:#181e2c;padding:2px 5px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:12.5px}
+.codeblock{background:var(--code-bg);border:1px solid var(--border2);border-radius:9px;margin:10px 0;overflow:hidden}
+.codehdr{background:#141824;padding:5px 12px;font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+.codeblock pre{padding:12px 14px;overflow-x:auto;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.55;margin:0}
+.codeblock pre code{background:none;padding:0}
+
+/* Composer */
+.comp-wrap{padding:10px min(7%,64px) 16px;flex-shrink:0}
+.cbox{background:var(--panel);border:1px solid var(--border2);border-radius:12px;padding:10px 13px;display:flex;flex-direction:column;gap:8px}
+.cbox:focus-within{border-color:var(--accent)}
+textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;resize:none;outline:none;min-height:40px;max-height:170px;line-height:1.5}
+.cbar{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.img-prev{display:flex;gap:8px;flex-wrap:wrap}
+.img-prev img{height:52px;border-radius:6px;border:1px solid var(--border2);cursor:pointer}
+.send{background:var(--accent);color:#fff;border:none;padding:7px 16px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
+.send:hover{background:var(--accent2)}
+.send:disabled{opacity:.5;cursor:default}
+
+/* Agent & Hardware Cards */
+.center-card{margin:auto;width:min(560px,92%);background:var(--card);border:1px solid var(--border2);border-radius:14px;padding:26px;display:flex;flex-direction:column;gap:14px}
+.center-card h2{font-size:18px;font-weight:700}
+.center-card p{font-size:13.5px;color:var(--muted);line-height:1.6}
+.stat-row{display:flex;justify-content:space-between;font-size:13px;padding:8px 0;border-bottom:1px solid var(--border)}
+.vbar{height:8px;background:#1a2030;border-radius:5px;overflow:hidden}
+.vfill{height:100%;width:0%;background:linear-gradient(90deg,#6366f1,#34d399);transition:width .3s}
+
+/* Bottom Hardware Status Bar */
+.foot{height:32px;background:var(--foot);border-top:1px solid var(--border);padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;color:var(--muted);flex-shrink:0;white-space:nowrap;overflow:hidden}
+.fgrp{display:flex;gap:12px;align-items:center;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok);display:inline-block;margin-right:5px}
+.dot.off{background:var(--err);box-shadow:none}
+.fbtn{background:#181f2e;border:1px solid var(--border2);color:#e2e8f0;padding:3px 10px;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer}
+.fbtn:hover{border-color:var(--accent);color:#fff}
+
+.toast{position:fixed;bottom:44px;right:16px;background:#151a28;border:1px solid var(--accent);color:#fff;padding:8px 14px;border-radius:8px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="rail">
+    <img class="rlogo" src="/icon.svg" alt="Krater" title="Krater Studio" onclick="switchView('chat')">
+    <button class="ri on" id="navChat" title="Chatbox" onclick="switchView('chat')">💬</button>
+    <button class="ri" id="navAgent" title="Coding Agent (OpenCode)" onclick="switchView('agent')">⚡</button>
+    <button class="ri" id="navHw" title="Hardware & Services" onclick="switchView('hw')">📊</button>
+    <div class="rail-bot">
+      <button class="ri" title="Toggle Sidebar" onclick="toggleSide()">◧</button>
+    </div>
+  </div>
+
+  <div class="side" id="side">
+    <button class="newb" onclick="newChat()">+ New Session</button>
+    <div class="sec">Conversations</div>
+    <div class="hist" id="hist"></div>
+    <div class="preset-box">
+      <div class="sec" style="margin-top:0">Model Preset</div>
+      <div class="plist" id="presetList"></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="subbar">
+      <div class="sub-left">
+        <b id="subTitle" style="color:var(--text)">Chatbox</b>
+        <span style="color:var(--dim)">·</span>
+        <span id="subModel" style="color:#a5b4fc;font-weight:600">qwen4-128k</span>
+      </div>
+      <div class="sub-right">
+        <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()">Thinking: On</button>
+        <button class="pill-btn" onclick="openAgentWindow()">OpenCode ↗</button>
+      </div>
+    </div>
+
+    <!-- Chatbox View -->
+    <div class="pane" id="paneChat">
+      <div class="messages" id="messages"></div>
+      <div class="comp-wrap">
+        <div class="cbox">
+          <div class="img-prev" id="imgPrev"></div>
+          <textarea id="prompt" placeholder="Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
+          <div class="cbar">
+            <div style="display:flex;gap:8px;align-items:center">
+              <label class="pill-btn" style="cursor:pointer">📎 Attach Image<input type="file" id="imgFile" accept="image/*" hidden onchange="attachImage(event)"></label>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="pill-btn" id="stopBtn" onclick="stopGen()" style="display:none">Stop</button>
+              <button class="send" id="sendBtn" onclick="sendMsg()">Send ↵</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Coding Agent View -->
+    <div class="pane hidden" id="paneAgent">
+      <div class="center-card">
+        <h2>OpenCode Local Coding Agent</h2>
+        <p>Launch your autonomous local coding agent (multi-file edits, inline diffs, shell commands, Plan &amp; Build modes) powered locally by your Krater server.</p>
+        <div class="stat-row"><span>Agent Server (127.0.0.1:4096)</span><b id="agentSt" style="color:var(--ok)">● Online</b></div>
+        <div class="stat-row"><span>Login Username (first time only)</span><b>opencode</b></div>
+        <div style="display:flex;gap:10px;margin-top:6px">
+          <button class="send" style="padding:10px 18px" onclick="openAgentWindow()">Launch OpenCode App Window ↗</button>
+          <button class="pill-btn" style="padding:10px 14px" onclick="copyPw()">Copy Login Password</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hardware & Services View -->
+    <div class="pane hidden" id="paneHw">
+      <div class="center-card">
+        <h2>AMD GPU Hardware &amp; Services</h2>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between;font-size:13px"><span>VRAM Usage</span><b id="hwVram">--</b></div>
+          <div class="vbar"><div class="vfill" id="hwFill"></div></div>
+        </div>
+        <div class="stat-row"><span>GPU Temp / Power Profile</span><b id="hwGpu">--</b></div>
+        <div class="stat-row"><span>CPU Scaling Governor</span><b id="hwCpu">--</b></div>
+        <div class="stat-row"><span>Krater Engine (port 8085)</span><b id="hwKrater">--</b></div>
+        <div class="stat-row"><span>OpenCode Server (port 4096)</span><b id="hwOc">--</b></div>
+        <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
+          <button class="send" style="padding:9px 16px" onclick="freeVram()">Unload Model &amp; Free VRAM</button>
+          <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('restart')">Restart Services</button>
+          <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('stop')">Stop Services</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="foot">
+  <div class="fgrp">
+    <span><span class="dot" id="fDot"></span><span id="fState">Online</span></span>
+    <span>VRAM: <b id="fVram" style="color:var(--text)">--</b></span>
+    <span><b id="fTemp" style="color:var(--text)">--</b></span>
+    <span style="color:var(--ok);font-weight:600" id="fProf">--</span>
+  </div>
+  <div class="fgrp">
+    <span id="fSpeed">Ready</span>
+    <span style="color:#a5b4fc;font-weight:600" id="fCpu">--</span>
+    <button class="fbtn" onclick="freeVram()">Free VRAM</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const CSRF = "__CSRF_TOKEN__";
+const storeKey = "krater_studio_chats_v1";
+let chats = JSON.parse(localStorage.getItem(storeKey) || "[]");
+let curId = chats[0]?.id || null;
+let curModel = localStorage.getItem("krater_model") || "qwen4-128k";
+let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
+let pendingImgs = [];
+let abortCtrl = null;
+let thinkingOn = true;
+
+function apiFetch(url, opts = {}) {
+  const headers = Object.assign({"X-Krater-Token": CSRF}, opts.headers || {});
+  return fetch(url, Object.assign({}, opts, {headers}));
+}
+
+function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2500)}
+function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
+function presetTag(m){
+  if(m.includes("256k")) return ['256K','#a5b4fc'];
+  if(m.includes("busy")) return ['Low VRAM','#94a3b8'];
+  return ['Fastest','#34d399'];
+}
+function renderPresets(){
+  const el=document.getElementById("presetList");el.innerHTML="";
+  if(!presets.includes(curModel) && presets.length) curModel=presets[0];
+  presets.forEach(m=>{
+    const [tag,col]=presetTag(m);
+    const b=document.createElement("button");
+    b.className="pitem"+(m===curModel?" on":"");
+    b.onclick=()=>selectModel(m);
+    const s1=document.createElement("span");s1.textContent=m;
+    const s2=document.createElement("span");s2.className="ptag";s2.style.color=col;s2.textContent=tag;
+    b.appendChild(s1);b.appendChild(s2);el.appendChild(b);
+  });
+  document.getElementById("subModel").textContent=curModel;
+}
+function selectModel(m){
+  curModel=m;localStorage.setItem("krater_model",m);renderPresets();
+}
+function toggleThink(){
+  thinkingOn=!thinkingOn;
+  const b=document.getElementById("thinkBtn");
+  b.textContent=thinkingOn?"Thinking: On":"Thinking: Off";
+  b.classList.toggle("on",thinkingOn);
+}
+function switchView(v){
+  ["chat","agent","hw"].forEach(k=>{
+    document.getElementById("pane"+k[0].toUpperCase()+k.slice(1)).classList.toggle("hidden",k!==v);
+    document.getElementById("nav"+k[0].toUpperCase()+k.slice(1)).classList.toggle("on",k===v);
+  });
+  document.getElementById("subTitle").textContent=v==="chat"?"Chatbox":v==="agent"?"Coding Agent":"Hardware & Services";
+}
+
+function saveChats(){localStorage.setItem(storeKey,JSON.stringify(chats.slice(0,40)))}
+function getCur(){let c=chats.find(x=>x.id===curId);if(!c){c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats()}return c}
+function newChat(){switchView("chat");const c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats();renderHist();renderMsgs();document.getElementById("prompt").focus()}
+function delChat(id,e){e.stopPropagation();chats=chats.filter(x=>x.id!==id);if(curId===id)curId=chats[0]?.id||null;saveChats();renderHist();renderMsgs()}
+
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function renderMd(txt){
+  const parts=txt.split(/```(\w*)\n?([\s\S]*?)```/g);
+  let out="";
+  for(let i=0;i<parts.length;i++){
+    if(i%3===0){
+      let seg=esc(parts[i]).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/\n/g,"<br>");
+      if(seg) out+=`<p>${seg}</p>`;
+    } else if(i%3===1){
+      const lang=parts[i]||"code", code=parts[i+1]||"";
+      const cid="c"+Math.random().toString(36).slice(2,9);
+      out+=`<div class="codeblock"><div class="codehdr"><span>${esc(lang)}</span><button class="fbtn" onclick="copyCode('${cid}')">Copy</button></div><pre><code id="${cid}">${esc(code)}</code></pre></div>`;
+      i++;
+    }
+  }
+  return out;
+}
+function copyCode(id){navigator.clipboard.writeText(document.getElementById(id).textContent);toast("Code copied!")}
+
+function renderHist(){
+  const el=document.getElementById("hist");el.innerHTML="";
+  chats.forEach(c=>{
+    const d=document.createElement("div");d.className="si"+(c.id===curId?" on":"");
+    d.onclick=()=>{curId=c.id;switchView("chat");renderHist();renderMsgs()};
+    const sp=document.createElement("span");
+    sp.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    sp.textContent=c.title;
+    const bt=document.createElement("button");bt.className="sdel";bt.textContent="×";
+    bt.onclick=(ev)=>delChat(c.id,ev);
+    d.appendChild(sp);d.appendChild(bt);el.appendChild(d);
+  });
+}
+
+function renderMsgs(){
+  const el=document.getElementById("messages");
+  const c=chats.find(x=>x.id===curId);
+  if(!c||!c.messages.length){
+    el.innerHTML=`<div class="empty"><img src="/icon.svg" style="width:64px;height:64px"><h2>Krater Studio</h2><p>Running <b>Qwen4-35B-A3B</b> natively on your RX 7900 XTX with DFlash 2 speculative decoding and vision support.</p></div>`;
+    return;
+  }
+  el.innerHTML="";
+  c.messages.forEach(m=>{
+    if(m.role==="user"){
+      const d=document.createElement("div");d.className="mu";d.textContent=m.text;
+      (m.images||[]).forEach(src=>{const im=document.createElement("img");im.src=src;d.appendChild(im)});
+      el.appendChild(d);
+    } else {
+      const d=document.createElement("div");d.className="ma";
+      let h=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span>${m.meta?`<span class="speed">${esc(m.meta)}</span>`:""}</div>`;
+      if(m.thinking) h+=`<details class="think"><summary>Thinking</summary><pre>${esc(m.thinking)}</pre></details>`;
+      h+=`<div class="abody">${renderMd(m.text||"")}</div>`;
+      d.innerHTML=h;el.appendChild(d);
+    }
+  });
+  el.scrollTop=el.scrollHeight;
+}
+
+function attachImage(e){
+  for(const f of e.target.files){const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs()};r.readAsDataURL(f)}
+  e.target.value="";
+}
+function renderPendingImgs(){
+  const el=document.getElementById("imgPrev");el.innerHTML="";
+  pendingImgs.forEach((src,idx)=>{const im=document.createElement("img");im.src=src;im.title="Click to remove";im.onclick=()=>{pendingImgs.splice(idx,1);renderPendingImgs()};el.appendChild(im)});
+}
+document.getElementById("prompt").addEventListener("paste",e=>{
+  for(const it of (e.clipboardData?.items||[])){
+    if(it.type.startsWith("image/")){const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs()};r.readAsDataURL(it.getAsFile())}
+  }
+});
+document.getElementById("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMsg()}});
+function stopGen(){if(abortCtrl){abortCtrl.abort();abortCtrl=null}}
+
+async function sendMsg(){
+  const box=document.getElementById("prompt");
+  const text=box.value.trim();
+  if(!text&&!pendingImgs.length) return;
+  const c=getCur();
+  if(!c.messages.length) c.title=(text||"Image chat").slice(0,34);
+  c.messages.push({role:"user",text,images:[...pendingImgs]});
+  box.value="";pendingImgs=[];renderPendingImgs();
+  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"loading..."};
+  c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
+
+  const apiMsgs=c.messages.slice(0,-1).map(m=>{
+    if(m.role==="user"&&m.images?.length){
+      return {role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]};
+    }
+    return {role:m.role,content:m.text};
+  });
+  const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
+  if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
+
+  abortCtrl=new AbortController();
+  document.getElementById("stopBtn").style.display="inline-block";
+  document.getElementById("sendBtn").disabled=true;
+  const t0=performance.now();let tFirst=null, tokCount=0;
+
+  try{
+    const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:abortCtrl.signal});
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    const reader=res.body.getReader(), dec=new TextDecoder();
+    let buf="";
+    while(true){
+      const {value,done}=await reader.read();if(done) break;
+      buf+=dec.decode(value,{stream:true});
+      const lines=buf.split("\n");buf=lines.pop()||"";
+      for(const line of lines){
+        if(!line.startsWith("data: {")) continue;
+        const j=JSON.parse(line.slice(6));
+        if(j.usage?.completion_tokens) tokCount=j.usage.completion_tokens;
+        const d=j.choices?.[0]?.delta;if(!d) continue;
+        const rc=d.reasoning_content||d.reasoning||"";
+        const ct=d.content||"";
+        if(rc||ct){
+          if(!tFirst) tFirst=performance.now();
+          aiMsg.thinking+=rc;aiMsg.text+=ct;
+          const dt=Math.max((performance.now()-tFirst)/1000,0.05);
+          const ttft=((tFirst-t0)/1000).toFixed(2);
+          if(tokCount){
+            const tps=(tokCount/dt).toFixed(0);
+            aiMsg.meta=`⚡ ${tps} tok/s · TTFT ${ttft}s`;
+            document.getElementById("fSpeed").textContent=`${tps} tok/s`;
+            document.getElementById("fSpeed").style.color="var(--ok)";
+          } else {
+            aiMsg.meta=`streaming · TTFT ${ttft}s`;
+          }
+          renderMsgs();
+        }
+      }
+    }
+  }catch(err){if(err.name!=="AbortError") aiMsg.text+=`\n[Error: ${err.message}]`}
+  finally{abortCtrl=null;document.getElementById("stopBtn").style.display="none";document.getElementById("sendBtn").disabled=false;saveChats();renderMsgs()}
+}
+
+async function freeVram(){toast("Unloading model from VRAM...");const r=await apiFetch("/api/unload",{method:"POST"});toast(r.ok?"VRAM freed!":"Could not unload");pollStatus()}
+async function openAgentWindow(){const r=await apiFetch("/api/open-agent",{method:"POST"});toast(r.ok?"Opened OpenCode Agent window":"OpenCode is not installed")}
+async function svcAction(act){toast(act==="restart"?"Restarting services...":"Stopping services...");await apiFetch("/api/service?action="+encodeURIComponent(act),{method:"POST"});setTimeout(pollStatus,1500)}
+async function copyPw(){
+  const r=await apiFetch("/api/opencode-token",{method:"POST"});
+  if(!r.ok){toast("No OpenCode password configured");return}
+  const d=await r.json();
+  if(d.password){navigator.clipboard.writeText(d.password);toast("Copied OpenCode password (user: opencode)")}
+  else toast("No OpenCode password found");
+}
+async function loadModels(){
+  try{
+    const r=await apiFetch("/api/models");
+    if(r.ok){const d=await r.json();if(d.models?.length){presets=d.models;renderPresets()}}
+  }catch(_){}
+}
+async function pollStatus(){
+  try{
+    const r=await apiFetch("/api/status");if(!r.ok) return;
+    const d=await r.json();
+    document.getElementById("fDot").classList.toggle("off",!d.krater_active);
+    document.getElementById("fState").textContent=d.krater_active?"Online":"Stopped";
+    const vtxt=`${d.vram_used_gib} / ${d.vram_total_gib} GiB`;
+    document.getElementById("fVram").textContent=vtxt;
+    document.getElementById("hwVram").textContent=vtxt;
+    document.getElementById("hwFill").style.width=d.vram_total_gib?`${Math.min(100,(d.vram_used_gib/d.vram_total_gib)*100)}%`:"0%";
+    document.getElementById("fTemp").textContent=`${d.temp_c??"--"}°C`;
+    document.getElementById("fProf").textContent=d.gpu_profile;
+    document.getElementById("fCpu").textContent=d.cpu_governor;
+    document.getElementById("hwGpu").textContent=`${d.temp_c??"--"}°C · ${d.gpu_profile}`;
+    document.getElementById("hwCpu").textContent=d.cpu_governor;
+    document.getElementById("hwKrater").textContent=d.krater_active?"● Online":"● Stopped";
+    document.getElementById("hwOc").textContent=d.opencode_active?"● Online":"● Not running";
+    document.getElementById("agentSt").textContent=d.opencode_active?"● Online":"● Not running";
+  }catch(_){}
+}
+renderPresets();loadModels();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
+</script>
+</body></html>
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _add_security_headers(self):
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
+        )
+
+    def _check_csrf(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin and origin not in ALLOWED_ORIGINS:
+            self._send_json({"error": "forbidden origin"}, 403)
+            return False
+        tok = self.headers.get("X-Krater-Token", "")
+        if not secrets.compare_digest(tok, CSRF_TOKEN):
+            self._send_json({"error": "invalid token"}, 403)
+            return False
+        return True
+
+    def _send_json(self, obj, code=200):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self._add_security_headers()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_HEAD(self):
+        if self.path == "/" or self.path.startswith("/?"):
+            self.send_response(200)
+            self._add_security_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+        elif self.path == "/icon.svg":
+            self.send_response(200)
+            self._add_security_headers()
+            self.send_header("Content-Type", "image/svg+xml")
+            self.end_headers()
+        else:
+            self.send_error(404)
+
+    def do_GET(self):
+        if self.path == "/" or self.path.startswith("/?"):
+            raw = HTML_TEMPLATE.replace("__CSRF_TOKEN__", CSRF_TOKEN).encode("utf-8")
+            self.send_response(200)
+            self._add_security_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        elif self.path == "/icon.svg":
+            raw = ICON_SVG.encode("utf-8")
+            self.send_response(200)
+            self._add_security_headers()
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        elif self.path == "/healthz":
+            self._send_json({"ok": True})
+        elif self.path == "/api/status":
+            if not self._check_csrf():
+                return
+            stats = read_gpu_stats()
+            stats["krater_active"] = service_active("krater.service")
+            stats["opencode_active"] = service_active("krater-opencode.service")
+            self._send_json(stats)
+        elif self.path == "/api/models":
+            if not self._check_csrf():
+                return
+            try:
+                with urllib.request.urlopen(f"http://{KRATER_HOST}:{KRATER_PORT}/v1/models", timeout=5) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                ids = [m["id"] for m in data.get("data", []) if m.get("id")]
+                self._send_json({"models": ids})
+            except Exception:
+                self._send_json({"models": []})
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if not self._check_csrf():
+            return
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/chat":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > MAX_CHAT_BODY_BYTES:
+                self._send_json({"error": "invalid payload size"}, 413)
+                return
+            body = self.rfile.read(length)
+            conn = http.client.HTTPConnection(KRATER_HOST, KRATER_PORT, timeout=600)
+            try:
+                conn.request("POST", "/v1/chat/completions", body=body, headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                self.send_response(resp.status)
+                self._add_security_headers()
+                self.send_header("Content-Type", resp.getheader("Content-Type", "text/event-stream"))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                while True:
+                    chunk = resp.read(1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 502)
+            finally:
+                conn.close()
+        elif parsed.path == "/api/unload":
+            try:
+                req = urllib.request.Request(
+                    f"http://{KRATER_HOST}:{KRATER_PORT}/v1/unload",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=30):
+                    pass
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 502)
+        elif parsed.path == "/api/open-agent":
+            launcher = HERE / "launch_agent.sh"
+            if not launcher.exists():
+                self._send_json({"ok": False}, 404)
+                return
+            subprocess.Popen(
+                ["bash", str(launcher)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._send_json({"ok": True})
+        elif parsed.path == "/api/opencode-token":
+            self._send_json({"password": read_opencode_password()})
+        elif parsed.path == "/api/service":
+            qs = urllib.parse.parse_qs(parsed.query)
+            act = qs.get("action", [""])[0]
+            if act not in ("restart", "stop"):
+                self._send_json({"error": "invalid action"}, 400)
+                return
+            units = ["krater.service"]
+            if (Path.home() / ".config/systemd/user/krater-opencode.service").exists():
+                units.append("krater-opencode.service")
+            subprocess.Popen(
+                ["systemctl", "--user", act, *units],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self._send_json({"ok": True})
+        else:
+            self.send_error(404)
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server.serve_forever()
