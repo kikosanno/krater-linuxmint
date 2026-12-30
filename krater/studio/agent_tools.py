@@ -4,11 +4,14 @@ import difflib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+BWRAP_BIN = shutil.which("bwrap")
 
 MAX_READ_CHARS = 32000
 MAX_CMD_OUTPUT = 16000
@@ -196,7 +199,7 @@ def execute_web_search(searx_url: str, query: str) -> dict:
         return {"ok": False, "summary": "web_search failed", "output": f"Error contacting local SearXNG at {searx_url}: {exc}"}
 
 
-def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "") -> dict:
+def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "", sandbox: bool = True) -> dict:
     if name == "web_search":
         if not searx_url:
             return {"ok": False, "summary": "web_search disabled", "output": "Error: Local SearXNG web search is disabled."}
@@ -357,8 +360,26 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
                 return {"ok": False, "summary": "run_command (empty)", "output": "Error: command is required"}
             timeout = max(5, min(int(args.get("timeout", 60) or 60), 120))
             short_cmd = cmd if len(cmd) <= 48 else cmd[:45] + "..."
+            use_sandbox = bool(sandbox and BWRAP_BIN)
+            if use_sandbox:
+                # Kernel-level Linux sandbox: read-only host OS, writable ONLY in workspace + private /tmp, network isolated
+                argv = [
+                    BWRAP_BIN,
+                    "--ro-bind", "/", "/",
+                    "--dev", "/dev",
+                    "--proc", "/proc",
+                    "--tmpfs", "/tmp",
+                    "--bind", str(ws), str(ws),
+                    "--chdir", str(ws),
+                    "--unshare-net",
+                    "--die-with-parent",
+                    "--",
+                    "bash", "-lc", cmd,
+                ]
+            else:
+                argv = ["bash", "-lc", cmd]
             proc = subprocess.Popen(
-                ["bash", "-lc", cmd],
+                argv,
                 cwd=str(ws),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -385,10 +406,12 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             combined = (stdout or "") + (("\n[stderr]\n" + stderr) if stderr else "")
             if len(combined) > MAX_CMD_OUTPUT:
                 combined = combined[:MAX_CMD_OUTPUT] + "\n... (output truncated)"
+            sb_tag = " [sandbox]" if use_sandbox else ""
             return {
                 "ok": proc.returncode == 0,
-                "summary": f"Ran `{short_cmd}` (exit {proc.returncode})",
+                "summary": f"Ran `{short_cmd}`{sb_tag} (exit {proc.returncode})",
                 "output": f"Exit code: {proc.returncode}\n{combined.strip()}",
+                "sandboxed": use_sandbox,
             }
 
         return {"ok": False, "summary": f"Unknown tool: {name}", "output": f"Error: unknown tool '{name}'"}

@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agent_tools import TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool, revert_backups
+from agent_tools import BWRAP_BIN, TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool, revert_backups
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
@@ -457,6 +457,16 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .approve-acts{display:flex;gap:8px;align-items:center}
 .pack-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px}
 .pack-row:last-child{border-bottom:none}
+.sec-wrap{position:relative;display:inline-flex}
+.sec-pop{position:absolute;right:0;bottom:calc(100% + 10px);width:320px;background:#121622;border:1px solid var(--border2);border-radius:12px;padding:8px;box-shadow:0 16px 44px rgba(0,0,0,.65);display:none;flex-direction:column;gap:4px;z-index:80}
+.sec-pop.open{display:flex}
+.sec-hdr{font-size:11px;color:var(--dim);font-weight:600;padding:4px 8px 6px;display:flex;justify-content:space-between;align-items:center}
+.sec-opt{background:transparent;border:1px solid transparent;border-radius:8px;padding:8px 10px;text-align:left;cursor:pointer;display:flex;align-items:flex-start;gap:10px;color:var(--text);transition:all .12s;width:100%}
+.sec-opt:hover{background:#181e2e;border-color:var(--border)}
+.sec-opt.on{background:rgba(99,102,241,.13);border-color:rgba(99,102,241,.4)}
+.sec-opt .s-title{font-size:12.5px;font-weight:600;color:#fff;display:flex;align-items:center;gap:6px}
+.sec-opt .s-desc{font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.4}
+.sec-opt .s-chk{margin-left:auto;color:#a5b4fc;font-size:13px;font-weight:700}
 .send{background:var(--accent);color:#fff;border:none;padding:7px 16px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
 .send:hover{background:var(--accent2)}
 .send:disabled{opacity:.5;cursor:default}
@@ -561,14 +571,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">Plan → Build → Review</button>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
-          <span style="color:#a5b4fc;font-weight:600">Shell Guard</span>
-          <div class="seg" title="Ask before running shell commands in Agent Mode">
-            <button onclick="setCmdApproval('smart')" id="ca_smart">Smart</button>
-            <button onclick="setCmdApproval('always')" id="ca_always">Always Ask</button>
-            <button onclick="setCmdApproval('off')" id="ca_off">Auto-Run</button>
-          </div>
-        </div>
+        <span style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context with its own Thinking &amp; Temp</span>
       </div>
       <div class="pipe-grid" id="pipeGrid" style="display:none">
         <div class="pipe-card">
@@ -609,7 +612,28 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <div style="display:flex;gap:8px;align-items:center">
               <label class="pill-btn" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
             </div>
-            <div style="display:flex;gap:8px">
+            <div style="display:flex;gap:8px;align-items:center">
+              <div class="sec-wrap" id="secWrap">
+                <button class="pill-btn" id="secBtn" onclick="toggleSecPop(event)" title="Agent Execution &amp; Sandbox Policy"></button>
+                <div class="sec-pop" id="secPop">
+                  <div class="sec-hdr"><span>Execution Policy</span><span id="sbStatus" style="color:var(--ok)">bwrap sandbox</span></div>
+                  <button class="sec-opt" id="so_review" onclick="setSecurityPolicy('review')">
+                    <svg class="ic" style="margin-top:2px;color:#a5b4fc" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <div style="flex:1"><div class="s-title">Request Review</div><div class="s-desc">Run commands in Linux sandbox; ask before edits and shell commands.</div></div>
+                    <span class="s-chk" id="ck_review"></span>
+                  </button>
+                  <button class="sec-opt" id="so_auto" onclick="setSecurityPolicy('auto')">
+                    <svg class="ic" style="margin-top:2px;color:#34d399" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <div style="flex:1"><div class="s-title">Auto</div><div class="s-desc">Sandboxed execution; ask only before sensitive or destructive commands.</div></div>
+                    <span class="s-chk" id="ck_auto"></span>
+                  </button>
+                  <button class="sec-opt" id="so_turbo" onclick="setSecurityPolicy('turbo')">
+                    <svg class="ic" style="margin-top:2px;color:#f59e0b" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    <div style="flex:1"><div class="s-title">Turbo</div><div class="s-desc">Run all commands directly on host without sandbox or prompts.</div></div>
+                    <span class="s-chk" id="ck_turbo"></span>
+                  </button>
+                </div>
+              </div>
               <button class="pill-btn" id="stopBtn" onclick="stopGen()" style="display:none">Stop</button>
               <button class="send" id="sendBtn" onclick="sendMsg()">Send ↵</button>
             </div>
@@ -771,7 +795,8 @@ let webSearchTool = null;
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
 let pendingDocs = [];
-let cmdApproval = localStorage.getItem("krater_cmd_approval") || "smart";
+let securityPolicy = localStorage.getItem("krater_security_policy") || "auto";
+if (!["review", "auto", "turbo"].includes(securityPolicy)) securityPolicy = "auto";
 let abortCtrl = null;
 let renamingId = null;
 let diskSyncTimer = null;
@@ -837,22 +862,58 @@ function lbSaveImage(){
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400)}
 window.toast = toast;
 function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
-function setCmdApproval(mode){
-  cmdApproval = mode;
-  localStorage.setItem("krater_cmd_approval", mode);
-  ["smart", "always", "off"].forEach(k => {
-    const el = document.getElementById("ca_" + k);
-    if(el) el.classList.toggle("on", k === mode);
+const IC_LOCK = `<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+const IC_SHIELD = `<svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+const IC_TURBO = `<svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
+
+function renderSecurityPolicy(){
+  const btn = document.getElementById("secBtn");
+  if(btn){
+    if(securityPolicy === "review"){
+      btn.innerHTML = `${IC_LOCK}<span>Request Review</span><span style="opacity:.6">▾</span>`;
+      btn.style.color = "#c7d2fe";
+    } else if(securityPolicy === "turbo"){
+      btn.innerHTML = `${IC_TURBO}<span>Turbo</span><span style="opacity:.6">▾</span>`;
+      btn.style.color = "#fcd34d";
+    } else {
+      btn.innerHTML = `${IC_SHIELD}<span>Auto</span><span style="opacity:.6">▾</span>`;
+      btn.style.color = "#cbd5e1";
+    }
+  }
+  ["review", "auto", "turbo"].forEach(k => {
+    const o = document.getElementById("so_" + k);
+    const c = document.getElementById("ck_" + k);
+    if(o) o.classList.toggle("on", k === securityPolicy);
+    if(c) c.textContent = k === securityPolicy ? "✓" : "";
   });
 }
+function toggleSecPop(e){
+  if(e) e.stopPropagation();
+  document.getElementById("secPop").classList.toggle("open");
+}
+function setSecurityPolicy(p){
+  securityPolicy = p;
+  localStorage.setItem("krater_security_policy", p);
+  document.getElementById("secPop").classList.remove("open");
+  renderSecurityPolicy();
+  const labels = {review: "Request Review (Sandboxed + Ask)", auto: "Auto (Sandboxed + Smart Guard)", turbo: "Turbo (Unrestricted Host)"};
+  toast("Policy: " + labels[p]);
+}
+document.addEventListener("click", e => {
+  const wrap = document.getElementById("secWrap");
+  const pop = document.getElementById("secPop");
+  if(pop && pop.classList.contains("open") && wrap && !wrap.contains(e.target)){
+    pop.classList.remove("open");
+  }
+});
 function isRiskyCommand(cmd){
   return /(^|[\s;&|])(rm\s|sudo\s|git\s+(reset|clean|push|checkout\s+--)|chmod\s|chown\s|mv\s|dd\s|mkfs|kill|pkill|systemctl\s+(stop|disable|restart)|curl\s.*\|\s*(ba)?sh|wget\s.*\|\s*(ba)?sh)/i.test(cmd || "");
 }
-function askCommandApproval(aiCard, cmd){
+function askActionApproval(aiCard, title, detail){
   return new Promise(resolve => {
     const slot = aiCard?.querySelector(".status-slot");
     if(!slot){ resolve(true); return; }
-    slot.innerHTML = `<div class="approve-bar"><div style="color:#fcd34d;font-weight:600">Approve shell command?</div><code>${esc(cmd)}</code><div class="approve-acts"><button class="send" id="apprAllow" style="padding:5px 12px">Allow</button><button class="pill-btn" id="apprDeny" style="padding:5px 12px">Deny</button></div></div>`;
+    slot.innerHTML = `<div class="approve-bar"><div style="color:#fcd34d;font-weight:600">${esc(title)}</div><code>${esc(detail)}</code><div class="approve-acts"><button class="send" id="apprAllow" style="padding:5px 12px">Allow</button><button class="pill-btn" id="apprDeny" style="padding:5px 12px">Deny</button></div></div>`;
     const cleanup = (val) => { slot.innerHTML = ""; resolve(val); };
     slot.querySelector("#apprAllow").onclick = () => cleanup(true);
     slot.querySelector("#apprDeny").onclick = () => cleanup(false);
@@ -2009,12 +2070,13 @@ async function runSingleTurn(c, opts){
           aiMsg.text += `\n\n⚠️ *Stopped runaway loop: agent repeated \`${tc.function.name}\` 3× with identical arguments.*`;
           break;
         }
-        // Interactive Shell Command Approval (Always Ask or Smart Guard for destructive commands)
+        // Security Policy Enforcement: Request Review (sandbox + ask on edits/shell), Auto (sandbox + ask on risky shell), Turbo (unrestricted)
+        const useSandbox = securityPolicy !== "turbo";
         if(tc.function.name === "run_command"){
           const cmdStr = String(parsedArgs.command || "");
-          const needsApproval = cmdApproval === "always" || (cmdApproval === "smart" && isRiskyCommand(cmdStr));
+          const needsApproval = securityPolicy === "review" || (securityPolicy === "auto" && isRiskyCommand(cmdStr));
           if(needsApproval){
-            const allowed = await askCommandApproval(aiCard, cmdStr);
+            const allowed = await askActionApproval(aiCard, useSandbox ? "Approve sandboxed command?" : "Approve shell command?", cmdStr);
             if(!allowed){
               const deniedEntry = {name:tc.function.name, summary:`Denied \`${cmdStr.slice(0,44)}\``, output:"Command denied by user.", diff:"", ok:false, running:false};
               aiMsg.toolLogs.push(deniedEntry);
@@ -2022,6 +2084,16 @@ async function runSingleTurn(c, opts){
               apiMsgs.push({role:"tool", tool_call_id:tc.id, content:"Error: user denied execution of this shell command. Choose a safer approach or ask the user."});
               continue;
             }
+          }
+        } else if(securityPolicy === "review" && (tc.function.name === "write_file" || tc.function.name === "edit_file")){
+          const targetPath = String(parsedArgs.path || "");
+          const allowed = await askActionApproval(aiCard, `Approve ${tc.function.name}?`, targetPath);
+          if(!allowed){
+            const deniedEntry = {name:tc.function.name, summary:`Denied ${tc.function.name} ${targetPath}`, output:"File modification denied by user.", diff:"", ok:false, running:false};
+            aiMsg.toolLogs.push(deniedEntry);
+            schedulePatch();
+            apiMsgs.push({role:"tool", tool_call_id:tc.id, content:"Error: user denied modifying this file."});
+            continue;
           }
         }
         const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", diff:"", ok:true, running:true};
@@ -2037,6 +2109,7 @@ async function runSingleTurn(c, opts){
             name: tc.function.name,
             arguments: parsedArgs,
             searx_url: searxEnabled ? searxUrl : "",
+            sandbox: useSandbox,
           }),
           signal: myCtrl.signal,
         });
@@ -2336,7 +2409,7 @@ document.getElementById("wsInput").value = workspaceDir;
 document.getElementById("sysPromptInput").value = customSysPrompt;
 syncThinkBtn();
 setTemp(samplingTemp);
-setCmdApproval(cmdApproval);
+renderSecurityPolicy();
 renderPipelineUi();
 renderStepBtn();
 renderSearx();
@@ -2422,6 +2495,7 @@ class Handler(BaseHTTPRequestHandler):
             stats = read_gpu_stats()
             stats["krater_active"] = service_active("krater.service")
             stats["opencode_active"] = service_active("krater-opencode.service")
+            stats["sandbox_available"] = bool(BWRAP_BIN)
             self._send_json(stats)
         elif self.path == "/api/chats":
             if not self._check_csrf():
@@ -2615,9 +2689,10 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(req_data.get("name", ""))
                 args = req_data.get("arguments") or {}
                 searx = str(req_data.get("searx_url", "") or "")
+                use_sandbox = req_data.get("sandbox", True) is not False
                 if not isinstance(args, dict):
                     args = {}
-                result = execute_tool(ws, name, args, searx_url=searx)
+                result = execute_tool(ws, name, args, searx_url=searx, sandbox=use_sandbox)
                 self._send_json(result)
             except Exception as exc:
                 self._send_json({"ok": False, "summary": "tool error", "output": str(exc)}, 400)
