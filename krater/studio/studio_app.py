@@ -147,13 +147,23 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .wsbar.hidden{display:none}
 .ws-in{flex:1;background:#131722;border:1px solid var(--border2);color:#e5e7eb;padding:5px 10px;border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;user-select:text;-webkit-user-select:text}
 .ws-in:focus{border-color:var(--accent)}
-.tools-slot{display:flex;flex-direction:column;gap:6px}
-details.tpill{background:#0d111b;border:1px solid #232b40;border-radius:9px;padding:6px 11px;font-size:12px;color:var(--muted)}
-details.tpill.ok{border-color:#1f3a36}
-details.tpill.err{border-color:#4c2128}
-details.tpill summary{cursor:pointer;font-weight:600;color:#cbd5e1;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;user-select:none;-webkit-user-select:none}
+.tools-slot{display:flex;flex-direction:column;gap:4px}
+details.tgroup{background:transparent;border:none;padding:0;font-size:12.5px;color:var(--muted)}
+details.tgroup > summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:7px;color:#94a3b8;font-weight:600;padding:3px 2px;user-select:none;-webkit-user-select:none;transition:color .12s}
+details.tgroup > summary::-webkit-details-marker{display:none}
+details.tgroup > summary:hover{color:#e2e8f0}
+details.tgroup > summary::after{content:"›";font-size:14px;color:#64748b;transition:transform .15s;display:inline-block}
+details.tgroup[open] > summary::after{transform:rotate(90deg)}
+.tlist{margin:6px 0 4px 6px;padding-left:12px;border-left:1px solid #222a3d;display:flex;flex-direction:column;gap:4px}
+details.tpill{background:transparent;border:none;padding:2px 0;font-size:12px;color:var(--muted)}
+details.tpill summary{cursor:pointer;font-weight:500;color:#94a3b8;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 6px;border-radius:6px;user-select:none;-webkit-user-select:none}
+details.tpill summary:hover{background:#151a27;color:#e2e8f0}
 details.tpill summary::-webkit-details-marker{display:none}
-details.tpill pre{margin-top:7px;padding-top:7px;border-top:1px solid #1b2233;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:260px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
+details.tpill.err summary{color:#fca5a5}
+details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;border:1px solid #1e2536;border-radius:7px;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:240px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
+.scroll-btn{position:absolute;right:24px;bottom:108px;width:34px;height:34px;border-radius:50%;background:#181e2c;border:1px solid #2e3852;color:#e2e8f0;font-size:15px;cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:20}
+.scroll-btn:hover{border-color:var(--accent);color:#fff}
+.scroll-btn.show{display:flex}
 
 .pane{flex:1;display:flex;flex-direction:column;min-height:0}
 .pane.hidden{display:none}
@@ -186,12 +196,13 @@ details.tpill pre{margin-top:7px;padding-top:7px;border-top:1px solid #1b2233;wh
 @keyframes pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
 .status-pill{display:inline-flex;align-items:center;gap:8px;background:#141927;border:1px solid #28334d;color:#a5b4fc;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:600;width:fit-content;user-select:none;-webkit-user-select:none}
 .pdot{width:7px;height:7px;border-radius:50%;background:#818cf8;animation:pulse 1.2s ease-in-out infinite}
-details.think{background:#0d111b;border:1px solid #232b40;border-radius:10px;padding:8px 12px;font-size:12.5px;color:var(--muted)}
-details.think summary{cursor:pointer;font-weight:600;color:#a5b4fc;list-style:none;display:flex;align-items:center;gap:7px;user-select:none;-webkit-user-select:none}
+details.think{background:transparent;border:none;padding:0;font-size:12.5px;color:var(--muted)}
+details.think summary{cursor:pointer;font-weight:600;color:#94a3b8;list-style:none;display:inline-flex;align-items:center;gap:6px;padding:2px 2px;user-select:none;-webkit-user-select:none}
+details.think summary:hover{color:#c7d2fe}
 details.think summary::-webkit-details-marker{display:none}
-details.think summary::before{content:"▸";font-size:11px;color:#818cf8;transition:transform .15s}
-details.think[open] summary::before{transform:rotate(90deg)}
-details.think pre{margin-top:8px;padding-top:8px;border-top:1px solid #1b2233;white-space:pre-wrap;font-family:inherit;line-height:1.55;color:#9aa7bd}
+details.think summary::after{content:"›";font-size:14px;color:#64748b;transition:transform .15s;display:inline-block}
+details.think[open] summary::after{transform:rotate(90deg)}
+details.think pre{margin-top:6px;padding:8px 12px;border-left:2px solid #2b3550;background:#0d111b;border-radius:0 8px 8px 0;white-space:pre-wrap;font-family:inherit;line-height:1.55;color:#9aa7bd;max-height:280px;overflow-y:auto}
 
 /* Rich Markdown Rendering */
 .abody{font-size:14px;line-height:1.68;color:var(--text);word-break:break-word}
@@ -290,8 +301,9 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     </div>
 
     <!-- Chatbox View -->
-    <div class="pane" id="paneChat">
+    <div class="pane" id="paneChat" style="position:relative">
       <div class="messages" id="messages" tabindex="0"></div>
+      <button class="scroll-btn" id="scrollBtn" title="Scroll to bottom" onclick="scrollToBottom()">↓</button>
       <div class="comp-wrap">
         <div class="cbox">
           <div class="img-prev" id="imgPrev"></div>
@@ -645,6 +657,31 @@ function renderHist(){
   });
 }
 
+let autoScroll = true;
+const messagesEl = document.getElementById("messages");
+const scrollBtnEl = document.getElementById("scrollBtn");
+function scrollToBottom(){
+  autoScroll = true;
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  scrollBtnEl.classList.remove("show");
+}
+messagesEl.addEventListener("wheel", e => {
+  if (e.deltaY < 0) {
+    autoScroll = false;
+    scrollBtnEl.classList.add("show");
+  }
+}, {passive: true});
+messagesEl.addEventListener("scroll", () => {
+  const dist = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+  if (dist <= 24) {
+    autoScroll = true;
+    scrollBtnEl.classList.remove("show");
+  } else if (dist > 60) {
+    autoScroll = false;
+    scrollBtnEl.classList.add("show");
+  }
+}, {passive: true});
+
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
   d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyReply(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
@@ -679,13 +716,29 @@ function patchAiCard(d, m){
   }
   const tslot=d.querySelector(".tools-slot");
   if(m.toolLogs && m.toolLogs.length){
-    if(tslot.childElementCount !== m.toolLogs.length){
-      tslot.innerHTML = m.toolLogs.map(t =>
+    let grp = tslot.querySelector("details.tgroup");
+    if(!grp){
+      tslot.innerHTML = `<details class="tgroup"><summary></summary><div class="tlist"></div></details>`;
+      grp = tslot.querySelector("details.tgroup");
+    }
+    const last = m.toolLogs[m.toolLogs.length - 1];
+    const running = m.toolLogs.some(t => t.running);
+    const errCount = m.toolLogs.filter(t => t.ok === false).length;
+    const dur = m.workSec ? ` for ${m.workSec}s` : "";
+    const sumEl = grp.querySelector(":scope > summary");
+    if(running){
+      sumEl.innerHTML = `<span class="pdot"></span><span>Working (${m.toolLogs.length} ${m.toolLogs.length===1?'step':'steps'}) · ${esc(last.summary)}</span>`;
+    } else {
+      const errTxt = errCount ? ` · ${errCount} error${errCount>1?'s':''}` : "";
+      sumEl.textContent = `Worked${dur} · ${m.toolLogs.length} ${m.toolLogs.length===1?'step':'steps'}${errTxt}`;
+    }
+    const tlist = grp.querySelector(".tlist");
+    if(tlist.childElementCount !== m.toolLogs.length){
+      tlist.innerHTML = m.toolLogs.map(t =>
         `<details class="tpill ${t.ok===false?'err':'ok'}"><summary><span>${toolIcon(t.name)} ${esc(t.summary)}</span><span style="font-size:10.5px;color:${t.ok===false?'#fca5a5':'#34d399'}">${t.running?'running...':(t.ok===false?'error':'done')}</span></summary><pre>${esc(t.output||"")}</pre></details>`
       ).join("");
     } else {
-      const last = m.toolLogs[m.toolLogs.length - 1];
-      const lastEl = tslot.lastElementChild;
+      const lastEl = tlist.lastElementChild;
       if(lastEl){
         lastEl.className = "tpill " + (last.ok===false ? "err" : "ok");
         lastEl.querySelector("summary").innerHTML = `<span>${toolIcon(last.name)} ${esc(last.summary)}</span><span style="font-size:10.5px;color:${last.ok===false?'#fca5a5':'#34d399'}">${last.running?'running...':(last.ok===false?'error':'done')}</span>`;
@@ -785,8 +838,10 @@ async function runGeneration(c){
     toast("Set a Workspace folder first to use Agent Mode!");
     return;
   }
-  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,rating:null,toolLogs:[]};
+  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,workSec:null,rating:null,toolLogs:[]};
   c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
+  autoScroll = true;
+  scrollBtnEl.classList.remove("show");
   const msgsEl=document.getElementById("messages");
   const aiCard=msgsEl.lastElementChild;
   if(aiCard){
@@ -800,9 +855,8 @@ async function runGeneration(c){
     requestAnimationFrame(()=>{
       rafScheduled=false;
       if(aiCard && aiCard.isConnected){
-        const nearBottom=(msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight) < 120;
         patchAiCard(aiCard, aiMsg);
-        if(nearBottom) msgsEl.scrollTop=msgsEl.scrollHeight;
+        if(autoScroll) msgsEl.scrollTop=msgsEl.scrollHeight;
       }
     });
   };
@@ -954,6 +1008,7 @@ async function runGeneration(c){
   }finally{
     clearInterval(waitTimer);
     aiMsg.live=false;aiMsg.status="";
+    aiMsg.workSec=((performance.now()-t0)/1000).toFixed(1);
     if(abortCtrl===myCtrl){
       abortCtrl=null;
       document.getElementById("stopBtn").style.display="none";
