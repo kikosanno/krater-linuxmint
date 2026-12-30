@@ -1,7 +1,7 @@
 # Krater Studio (Optional Linux Desktop App)
 
 <p align="center">
-  <img src="preview-v4.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
+  <img src="preview-v5.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
 </p>
 
 **Krater Studio** is an optional standalone desktop program for Krater on Linux Mint / Ubuntu. Core Krater does not depend on it and can always be used directly via `bash krater/start.sh` and `http://127.0.0.1:8085`.
@@ -9,7 +9,7 @@
 ## Features
 
 - **Seamless dark-titlebar native window (`Obsidian Cockpit`):** Native GTK3 + WebKit2 desktop shell (`krater_window.py`) with an integrated `#0f121a` headerbar — falls back automatically to an app-mode Chromium/Brave window if WebKit2GTK is not installed.
-- **Streaming local chatbox & disk-backed sessions:** Talks to your local Krater server with live `tok/s` & TTFT counters, active context token estimator (`~X.XK / 128K`), collapsible **Thinking** blocks, custom **System Prompt & Sampling Temperature** drawer (`⚙ Params`), full Markdown tables & colorized `diff` blocks, native `Ctrl+V` screenshot paste & drag-and-drop image upload, atomic disk persistence (`~/.config/krater/chats.json` so pasted images never hit browser `localStorage` limits), session search filter, inline session rename (`✎`), 1-click **Export Markdown (`⤓ .md`)**, user message **Edit & Resend**, **Send Now**, **Copy**, **Retry**, **Fork Conversation**, and local-only `👍`/`👎` feedback.
+- **Streaming local chatbox & disk-backed sessions:** Talks to your local Krater server with live `tok/s`, `TTFT`, and `First Answer` latency counters, active context token estimator (`~X.XK / 128K`), 3-level **Thinking Effort** (`High` / `Low` / `Off`) with automatic repetitive thinking-loop detection, collapsible **Thinking** blocks, custom **System Prompt & Sampling Temperature** drawer (`Params`), full Markdown tables & colorized `diff` blocks, native `Ctrl+V` screenshot paste & drag-and-drop image upload, atomic disk persistence (`~/.config/krater/chats.json` so pasted images never hit browser `localStorage` limits), session search filter, inline session rename, 1-click **Export Markdown**, user message **Edit & Resend**, **Send Now**, **Copy**, **Retry**, **Fork**, and local-only feedback.
 - **Native Local Agent Mode (`⚡ Agent`) & Multi-Agent Pipeline (`🧩`):** Built-in autonomous coding agent with 6 workspace-jailed tools (`list_files`, `search_files` with automatic regex-to-literal fallback, `read_file` with binary-file guard, `write_file` & `edit_file` with inline colorized `+`/`-` unified diffs, and `run_command` with clean process-group timeout cleanup), automatic workspace `AGENTS.md` loading (with live `✓ AGENTS.md` indicator), native folder picker, configurable step limit (`250` / `∞` / `80`), cross-turn tool memory, automatic old tool-output compaction, and **runaway-loop protection** (auto-stops if the exact same tool call repeats 3× in a row). Under **`⚙ Params`**, switch from `Single Agent` to **`🧩 Plan → Build`** or **`🧩 Plan → Build → Review`** to split complex tasks across isolated specialist agents (read-only **🧠 Planner**, fast **⚡ Builder**, and auditing **🔍 Reviewer**), each with its own fresh context window, Thinking toggle, and Temperature setting.
 - **In-App Live Benchmark Runner & Leaderboard (`📊`):** Streams task-by-task speeds live from `krater/bench.py` (Quick or Full 25K) directly inside Krater Studio and records runs to a local leaderboard.
 - **Opt-In Local Web Search (SearXNG):** Disabled by default to stay 100% air-gapped; when enabled, adds a `web_search` tool (max 5 snippets/call) strictly restricted to a local loopback SearXNG URL (`127.0.0.1` / `localhost`).
@@ -69,4 +69,4 @@ bash krater/studio/uninstall_studio.sh
 
 ## Credits
 
-In-app benchmark leaderboard, automatic runaway agent-loop protection, and opt-in local SearXNG web search were inspired by [**RDNA4 Lab**](https://github.com/parth-thakre/rdna4-lab) by **parth-thakre**.
+In-app benchmark leaderboard, automatic runaway agent-loop protection, and opt-in local SearXNG web search were inspired by [**RDNA4 Lab**](https://github.com/parth-thakre/rdna4-lab) by **parth-thakre**. Multi-level Thinking Effort (`High` / `Low` / `Off`), `First Answer` latency tracking, and thinking-loop detection were inspired by [**Wizza Engine**](https://github.com/siriwiz/wizza-engine) by **siriwiz**.

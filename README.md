@@ -103,7 +103,7 @@ bash krater/stop.sh
 **Krater Studio** is completely optional. Core Krater works standalone via `bash krater/start.sh` and its built-in web UI at `http://127.0.0.1:8085` or any OpenAI/Anthropic API client.
 
 <p align="center">
-  <img src="krater/studio/preview-v4.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
+  <img src="krater/studio/preview-v5.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
 </p>
 
 If you want a native dark-titlebar Linux desktop program (`Obsidian Cockpit`) with auto-starting `systemd --user` background services, live RX 7900 XTX VRAM/temperature status bar, 1-click **Free VRAM** button (great before gaming), and optional **OpenCode** local coding agent integration:
@@ -203,6 +203,7 @@ The Anthropic Messages API is also served at `http://127.0.0.1:8085/v1/messages`
 - **DFlash 2 drafters** by [dari-ai](https://huggingface.co/dari-ai/Qwen4-35B-A3B-DFlash2-Agent), [quant-mind](https://huggingface.co/quant-mind/Qwen4-35B-A3B-Dflash2-Uncensored-Agent), and [omkardamame](https://huggingface.co/omkardamame/Qwen4-35B-A3B-DFlash2-v3)
 - **Model packs** by [jesdga](https://huggingface.co/jesdga), [L3Digital](https://huggingface.co/L3Digital), and [Delamain21](https://huggingface.co/Delamain21)
 - [**RDNA4 Lab**](https://github.com/parth-thakre/rdna4-lab) by **parth-thakre**: Inspiration for Krater Studio's in-app benchmark leaderboard, automatic runaway agent-loop protection, and opt-in local SearXNG web search
+- [**Wizza Engine**](https://github.com/siriwiz/wizza-engine) by **siriwiz**: Inspiration for Krater Studio's multi-level Thinking Effort (`High` / `Low` / `Off`), separate `First Answer` latency reporting, and repetitive thinking-loop detection
 - **Linux Mint / Ubuntu adaptation (`krater-linuxmint`)**: Linux ROCm 7.10.0 self-contained build/runtime scripts, Linux GPU/CPU/`memlock` tuning script, and the optional **Krater Studio** desktop chatbox & Native Local Agent Mode
 
 ## License

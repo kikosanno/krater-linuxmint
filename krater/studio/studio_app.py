@@ -222,9 +222,11 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 /* Slim Left Icon Rail */
 .rail{width:56px;background:var(--rail);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:10px;flex-shrink:0}
 .rlogo{width:36px;height:36px;margin-bottom:4px;cursor:pointer}
-.ri{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--dim);background:#111520;border:1px solid transparent;cursor:pointer;font-size:16px;transition:all .15s}
-.ri:hover{color:var(--text);border-color:var(--border2)}
-.ri.on{background:var(--accent-soft);color:#a5b4fc;border-color:var(--accent)}
+.ri{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--dim);background:transparent;border:1px solid transparent;cursor:pointer;transition:all .15s}
+.ri:hover{color:var(--text);background:#121622;border-color:var(--border)}
+.ri.on{background:var(--accent-soft);color:#a5b4fc;border-color:rgba(99,102,241,.45)}
+.ic{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ri .ic{width:18px;height:18px;vertical-align:0}
 .rail-bot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}
 
 /* Session Sidebar */
@@ -258,11 +260,12 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .sub-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
 .sub-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
 .ctx-badge{font-size:11px;color:var(--dim);background:#141824;border:1px solid var(--border);padding:2px 7px;border-radius:999px;font-family:'JetBrains Mono',monospace}
-.pill-btn{background:#161b29;border:1px solid var(--border2);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
-.pill-btn:hover{border-color:var(--accent);color:#fff}
-.pill-btn.on{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
-.seg{display:inline-flex;background:#131722;border:1px solid var(--border2);border-radius:8px;padding:2px;gap:2px}
-.seg button{background:transparent;border:none;color:var(--muted);padding:3px 11px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer}
+.pill-btn{background:#151a27;border:1px solid var(--border);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all .14s}
+.pill-btn:hover{border-color:var(--border2);color:#fff;background:#1a2030}
+.pill-btn.on{background:var(--accent-soft);border-color:rgba(99,102,241,.55);color:#c7d2fe}
+.seg{display:inline-flex;background:#121622;border:1px solid var(--border);border-radius:8px;padding:2px;gap:2px}
+.seg button{background:transparent;border:none;color:var(--muted);padding:3px 10px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .12s}
+.seg button:hover{color:#e2e8f0}
 .seg button.on{background:var(--accent);color:#fff}
 .wsbar{background:#0c0f17;border-bottom:1px solid var(--border);padding:6px 16px;display:flex;align-items:center;gap:8px;font-size:12px;flex-shrink:0}
 .wsbar.hidden{display:none}
@@ -401,11 +404,19 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 <div class="wrap">
   <div class="rail">
     <img class="rlogo" src="/icon.svg" alt="Krater" title="Krater Studio" onclick="switchView('chat')">
-    <button class="ri on" id="navChat" title="Chatbox & Local Agent" onclick="switchView('chat')">💬</button>
-    <button class="ri" id="navAgent" title="External OpenCode Hub" onclick="switchView('agent')">⚡</button>
-    <button class="ri" id="navHw" title="Hardware, Benchmarks & Local Tools" onclick="switchView('hw')">📊</button>
+    <button class="ri on" id="navChat" title="Chat &amp; Local Agent" onclick="switchView('chat')">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12Z"/></svg>
+    </button>
+    <button class="ri" id="navAgent" title="OpenCode Hub" onclick="switchView('agent')">
+      <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+    </button>
+    <button class="ri" id="navHw" title="Hardware &amp; Benchmarks" onclick="switchView('hw')">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+    </button>
     <div class="rail-bot">
-      <button class="ri" title="Toggle Sidebar (Ctrl+B)" onclick="toggleSide()">◧</button>
+      <button class="ri" title="Toggle Sidebar (Ctrl+B)" onclick="toggleSide()">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+      </button>
     </div>
   </div>
 
@@ -423,75 +434,78 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
   <div class="main">
     <div class="subbar">
       <div class="sub-left">
-        <b id="subTitle" style="color:var(--text)">Chatbox</b>
+        <b id="subTitle" style="color:var(--text)">Chat</b>
         <span style="color:var(--dim)">·</span>
         <span id="subModel" style="color:#a5b4fc;font-weight:600">qwen4-128k</span>
-        <span class="ctx-badge" id="ctxBadge" title="Estimated active session context size">~0 tok</span>
+        <span class="ctx-badge" id="ctxBadge" title="Estimated active session context size">~0 / 128K</span>
       </div>
       <div class="sub-right">
-        <div class="seg" title="Switch between Chat and Native Local Coding Agent (Ctrl+Shift+A)">
+        <div class="seg" title="Switch between Chat and Local Coding Agent (Ctrl+Shift+A)">
           <button id="modeChat" class="on" onclick="setMode('chat')">Chat</button>
-          <button id="modeAgent" onclick="setMode('agent')">⚡ Agent</button>
+          <button id="modeAgent" onclick="setMode('agent')"><svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>Agent</span></button>
         </div>
-        <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()" title="Thinking: On — Step-by-step reasoning before answering (best for debugging, planning & complex code; ~280–310 tok/s)&#10;Thinking: Off — Direct instant replies with no reasoning delay (best for quick Q&amp;A, edits, JSON &amp; vision; ~420–740 tok/s)">Thinking: On</button>
-        <button class="pill-btn" id="cfgBtn" onclick="toggleCfg()" title="System Prompt &amp; Sampling Parameters">⚙ Params</button>
-        <button class="pill-btn" onclick="exportChatMd()" title="Export active conversation as Markdown (.md)">⤓ .md</button>
-        <button class="pill-btn" onclick="openAgentWindow()" title="Optional external OpenCode window">OpenCode ↗</button>
+        <button class="pill-btn on" id="thinkBtn" onclick="cycleThinkEffort()" title="Click to cycle Thinking Effort:&#10;• High — Full deep reasoning (best for debugging, planning &amp; complex code)&#10;• Low — Brief light reasoning (faster first answer, good for medium tasks)&#10;• Off — Direct instant replies (best for quick Q&amp;A, edits, JSON &amp; vision)">Think: High</button>
+        <button class="pill-btn" id="cfgBtn" onclick="toggleCfg()" title="Params, System Prompt, Multi-Agent Pipeline &amp; Export"><svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="var(--bar)"/><circle cx="15" cy="12" r="2" fill="var(--bar)"/><circle cx="11" cy="18" r="2" fill="var(--bar)"/></svg><span>Params</span></button>
       </div>
     </div>
 
-    <!-- Generation Parameters Drawer (Custom System Prompt & Temperature) -->
+    <!-- Generation Parameters Drawer (Sampling, System Prompt, Multi-Agent Pipeline & Export) -->
     <div class="cfgbar hidden" id="cfgBar">
       <div class="cfg-row">
-        <span style="color:#a5b4fc;font-weight:600">Sampling Temperature:</span>
-        <div class="seg" id="tempSeg">
-          <button onclick="setTemp('auto')" id="t_auto">Model Default</button>
-          <button onclick="setTemp('0.2')" id="t_02">0.2 Precise</button>
-          <button onclick="setTemp('0.6')" id="t_06">0.6 Balanced</button>
-          <button onclick="setTemp('0.9')" id="t_09">0.9 Creative</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="color:#a5b4fc;font-weight:600">Temperature</span>
+          <div class="seg" id="tempSeg">
+            <button onclick="setTemp('auto')" id="t_auto">Default</button>
+            <button onclick="setTemp('0.2')" id="t_02">0.2 Precise</button>
+            <button onclick="setTemp('0.6')" id="t_06">0.6 Balanced</button>
+            <button onclick="setTemp('0.9')" id="t_09">0.9 Creative</button>
+          </div>
         </div>
-        <span style="color:var(--dim);font-size:11.5px;margin-left:auto">Saved locally on disk · Shortcuts: <code>Ctrl+N</code> New · <code>Ctrl+B</code> Sidebar · <code>Esc</code> Stop</span>
+        <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
+          <button class="pill-btn" onclick="exportChatMd()" title="Export active conversation as Markdown (.md)"><svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export .md</button>
+          <button class="pill-btn" onclick="openAgentWindow()" title="Launch external OpenCode window">OpenCode ↗</button>
+        </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px">
-        <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">System Prompt:</span>
-        <input class="ws-in" id="sysPromptInput" placeholder="Optional custom system instructions (e.g. 'Reply concisely in C++20 / Python 3.12 without filler')" oninput="saveSysPrompt(this.value)">
+        <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">System Prompt</span>
+        <input class="ws-in" id="sysPromptInput" placeholder="Optional global instructions (e.g. 'Reply concisely in C++20 / Python 3.12 without filler')" oninput="saveSysPrompt(this.value)">
         <button class="pill-btn" onclick="saveSysPrompt('');document.getElementById('sysPromptInput').value='';toast('Cleared custom system prompt')">Clear</button>
       </div>
       <div class="cfg-row" style="border-top:1px solid #192030;padding-top:8px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span style="color:#a5b4fc;font-weight:600">Agent Workflow:</span>
+          <span style="color:#a5b4fc;font-weight:600">Agent Workflow</span>
           <div class="seg" title="Single Agent runs one loop; Pipeline splits big coding tasks across specialist agents with fresh contexts">
             <button onclick="setPipelineMode('single')" id="pm_single">Single Agent</button>
-            <button onclick="setPipelineMode('plan-build')" id="pm_plan-build">🧩 Plan → Build</button>
-            <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">🧩 Plan → Build → Review</button>
+            <button onclick="setPipelineMode('plan-build')" id="pm_plan-build">Plan → Build</button>
+            <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">Plan → Build → Review</button>
           </div>
         </div>
-        <span style="color:var(--dim);font-size:11.5px">Each specialist gets a clean context &amp; its own Thinking/Temp setting</span>
+        <span style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context with its own Thinking &amp; Temp</span>
       </div>
       <div class="pipe-grid" id="pipeGrid" style="display:none">
         <div class="pipe-card">
-          <b>🧠 Planner</b><span style="color:var(--dim)">Read-only</span>
-          <button class="pchip" id="ps_plan_think" onclick="toggleStageThink('plan')">Think: On</button>
-          <button class="pchip" id="ps_plan_temp" onclick="cycleStageTemp('plan')">0.2</button>
+          <b>Planner</b><span style="color:var(--dim)">Read-only</span>
+          <button class="pchip" id="ps_plan_think" onclick="cycleStageThink('plan')">Think: High</button>
+          <button class="pchip" id="ps_plan_temp" onclick="cycleStageTemp('plan')">T:0.2</button>
         </div>
         <div class="pipe-card">
-          <b>⚡ Builder</b><span style="color:var(--dim)">Edit + Run</span>
-          <button class="pchip" id="ps_build_think" onclick="toggleStageThink('build')">Think: Off</button>
-          <button class="pchip" id="ps_build_temp" onclick="cycleStageTemp('build')">0.2</button>
+          <b>Builder</b><span style="color:var(--dim)">Edit + Run</span>
+          <button class="pchip" id="ps_build_think" onclick="cycleStageThink('build')">Think: Off</button>
+          <button class="pchip" id="ps_build_temp" onclick="cycleStageTemp('build')">T:0.2</button>
         </div>
         <div class="pipe-card" id="pipeReviewCard">
-          <b>🔍 Reviewer</b><span style="color:var(--dim)">Audit + Test</span>
-          <button class="pchip" id="ps_review_think" onclick="toggleStageThink('review')">Think: On</button>
-          <button class="pchip" id="ps_review_temp" onclick="cycleStageTemp('review')">0.2</button>
+          <b>Reviewer</b><span style="color:var(--dim)">Audit + Test</span>
+          <button class="pchip" id="ps_review_think" onclick="cycleStageThink('review')">Think: High</button>
+          <button class="pchip" id="ps_review_temp" onclick="cycleStageTemp('review')">T:0.2</button>
         </div>
       </div>
     </div>
 
     <div class="wsbar hidden" id="wsBar">
-      <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
-      <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
+      <svg class="ic" style="color:#a5b4fc" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <input class="ws-in" id="wsInput" placeholder="Workspace folder path (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
       <span class="ctx-badge" id="agentsMdBadge" style="display:none;color:var(--ok);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)" title="Workspace AGENTS.md detected and auto-loaded into Agent Mode">✓ AGENTS.md</span>
-      <button class="pill-btn" onclick="pickWorkspace()">Browse...</button>
+      <button class="pill-btn" onclick="pickWorkspace()">Browse</button>
       <button class="pill-btn" id="stepBtn" onclick="cycleMaxSteps()" title="Click to toggle max autonomous agent steps (250 / ∞ / 80)">Steps: 250</button>
     </div>
 
@@ -505,7 +519,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           <textarea id="prompt" placeholder="Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
           <div class="cbar">
             <div style="display:flex;gap:8px;align-items:center">
-              <label class="pill-btn" style="cursor:pointer">📎 Attach Image<input type="file" id="imgFile" accept="image/*" hidden onchange="attachImage(event)"></label>
+              <label class="pill-btn" style="cursor:pointer"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*" hidden onchange="attachImage(event)"></label>
             </div>
             <div style="display:flex;gap:8px">
               <button class="pill-btn" id="stopBtn" onclick="stopGen()" style="display:none">Stop</button>
@@ -598,9 +612,9 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 <div class="lightbox" id="lightbox" onclick="if(event.target===this)closeLightbox()">
   <img id="lbImg" alt="Preview">
   <div class="lb-bar">
-    <button class="pill-btn" onclick="lbCopyImage()">📋 Copy Image</button>
-    <button class="pill-btn" onclick="lbSaveImage()">💾 Save PNG</button>
-    <button class="pill-btn" onclick="closeLightbox()">✕ Close (Esc)</button>
+    <button class="pill-btn" onclick="lbCopyImage()">Copy Image</button>
+    <button class="pill-btn" onclick="lbSaveImage()">Save PNG</button>
+    <button class="pill-btn" onclick="closeLightbox()">Close (Esc)</button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -629,19 +643,25 @@ let appMode = localStorage.getItem("krater_mode") || "chat";
 let workspaceDir = localStorage.getItem("krater_workspace") || "";
 let maxAgentSteps = parseInt(localStorage.getItem("krater_max_steps") ?? "250", 10);
 if (Number.isNaN(maxAgentSteps)) maxAgentSteps = 250;
-let thinkingOn = (localStorage.getItem("krater_thinking") ?? "1") !== "0";
+let thinkEffort = localStorage.getItem("krater_think_effort") || ((localStorage.getItem("krater_thinking") ?? "1") === "0" ? "none" : "high");
+if (!["high", "low", "none"].includes(thinkEffort)) thinkEffort = "high";
 let customSysPrompt = localStorage.getItem("krater_sys_prompt") || "";
 let samplingTemp = localStorage.getItem("krater_temp") || "auto";
 let pipelineMode = localStorage.getItem("krater_pipeline_mode") || "single";
 let pipelineCfg = (() => {
   const def = {
-    plan: {think: true, temp: "0.2"},
-    build: {think: false, temp: "0.2"},
-    review: {think: true, temp: "0.2"},
+    plan: {effort: "high", temp: "0.2"},
+    build: {effort: "none", temp: "0.2"},
+    review: {effort: "high", temp: "0.2"},
   };
   try {
     const saved = JSON.parse(localStorage.getItem("krater_pipeline_cfg") || "null");
-    if (saved && saved.plan && saved.build && saved.review) return saved;
+    if (saved && saved.plan && saved.build && saved.review) {
+      ["plan", "build", "review"].forEach(k => {
+        if (!saved[k].effort) saved[k].effort = saved[k].think ? "high" : "none";
+      });
+      return saved;
+    }
   } catch(_) {}
   return def;
 })();
@@ -742,6 +762,10 @@ function setTemp(val){
   });
   syncCfgBtnState();
 }
+const SVG_AGENT = `<svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
+const SVG_PIPE = `<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><line x1="7.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="12" x2="16.5" y2="12"/></svg>`;
+function effortLabel(e){ return e === "high" ? "High" : (e === "low" ? "Low" : "Off"); }
+
 function renderPipelineUi(){
   ["single", "plan-build", "plan-build-review"].forEach(k => {
     const el = document.getElementById("pm_" + k);
@@ -753,15 +777,16 @@ function renderPipelineUi(){
   if(rev) rev.style.display = pipelineMode === "plan-build-review" ? "flex" : "none";
   ["plan", "build", "review"].forEach(k => {
     const tb = document.getElementById(`ps_${k}_think`);
+    const eff = pipelineCfg[k].effort || "high";
     if(tb){
-      tb.textContent = pipelineCfg[k].think ? "Think: On" : "Think: Off";
-      tb.classList.toggle("on", !!pipelineCfg[k].think);
+      tb.textContent = `Think: ${effortLabel(eff)}`;
+      tb.classList.toggle("on", eff !== "none");
     }
     const tmp = document.getElementById(`ps_${k}_temp`);
     if(tmp) tmp.textContent = `T:${pipelineCfg[k].temp}`;
   });
   const ma = document.getElementById("modeAgent");
-  if(ma) ma.textContent = pipelineMode === "single" ? "⚡ Agent" : "🧩 Pipeline";
+  if(ma) ma.innerHTML = pipelineMode === "single" ? `${SVG_AGENT}<span>Agent</span>` : `${SVG_PIPE}<span>Pipeline</span>`;
   updateHeaderAndBars();
   syncCfgBtnState();
 }
@@ -772,8 +797,10 @@ function setPipelineMode(m){
   if(m !== "single" && appMode !== "agent") setMode("agent");
   toast(m === "single" ? "Switched to Single Agent mode" : `Enabled Multi-Agent Pipeline (${m.replace(/-/g, " → ")})`);
 }
-function toggleStageThink(stage){
-  pipelineCfg[stage].think = !pipelineCfg[stage].think;
+function cycleStageThink(stage){
+  const order = ["high", "low", "none"];
+  const cur = pipelineCfg[stage].effort || "high";
+  pipelineCfg[stage].effort = order[(order.indexOf(cur) + 1) % order.length];
   localStorage.setItem("krater_pipeline_cfg", JSON.stringify(pipelineCfg));
   renderPipelineUi();
 }
@@ -813,18 +840,20 @@ function selectModel(m){
 }
 function syncThinkBtn(){
   const b=document.getElementById("thinkBtn");
-  b.textContent=thinkingOn?"Thinking: On":"Thinking: Off";
-  b.classList.toggle("on",thinkingOn);
+  b.textContent=`Think: ${effortLabel(thinkEffort)}`;
+  b.classList.toggle("on", thinkEffort !== "none");
 }
-function toggleThink(){
-  thinkingOn=!thinkingOn;
-  localStorage.setItem("krater_thinking", thinkingOn ? "1" : "0");
+function cycleThinkEffort(){
+  const order = ["high", "low", "none"];
+  thinkEffort = order[(order.indexOf(thinkEffort) + 1) % order.length];
+  localStorage.setItem("krater_think_effort", thinkEffort);
   syncThinkBtn();
+  toast(`Thinking effort: ${effortLabel(thinkEffort)}`);
 }
 function updateHeaderAndBars(){
   if(curView === "chat"){
-    const agentLabel = pipelineMode === "single" ? "Local Coding Agent" : "Multi-Agent Pipeline";
-    document.getElementById("subTitle").textContent = appMode === "agent" ? agentLabel : "Chatbox";
+    const agentLabel = pipelineMode === "single" ? "Coding Agent" : "Specialist Pipeline";
+    document.getElementById("subTitle").textContent = appMode === "agent" ? agentLabel : "Chat";
     document.getElementById("wsBar").classList.toggle("hidden", appMode !== "agent");
   } else {
     document.getElementById("subTitle").textContent = curView === "agent" ? "OpenCode Hub" : "Hardware & Benchmarks";
@@ -1267,21 +1296,28 @@ messagesEl.addEventListener("scroll", () => {
   }
 }, {passive: true});
 
+const IC_COPY = `<svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const IC_RETRY = `<svg class="ic" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
+const IC_FORK = `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v1a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9"/><path d="M12 12v3"/></svg>`;
+const IC_UP = `<svg class="ic" viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`;
+const IC_DOWN = `<svg class="ic" viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>`;
+const IC_EDIT = `<svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
   const roleBadge = m.agentRole ? `<span class="role-tag ${esc(m.agentRoleClass||"")}">${esc(m.agentRole)}</span>` : "";
-  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
+  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">${IC_COPY}Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">${IC_RETRY}Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">${IC_FORK}Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">${IC_UP}</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">${IC_DOWN}</button></div>`;
   patchAiCard(d, m);
   return d;
 }
 function toolIcon(name){
-  if(name==="list_files") return "📂";
-  if(name==="search_files") return "🔎";
-  if(name==="read_file") return "📖";
-  if(name==="write_file" || name==="edit_file") return "✏️";
-  if(name==="run_command") return "⚡";
-  if(name==="web_search") return "🌐";
-  return "🔧";
+  if(name==="list_files") return `<svg class="ic" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+  if(name==="search_files") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+  if(name==="read_file") return `<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+  if(name==="write_file" || name==="edit_file") return IC_EDIT;
+  if(name==="run_command") return SVG_AGENT;
+  if(name==="web_search") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
+  return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>`;
 }
 function formatToolBody(t){
   if(t.diff){
@@ -1366,14 +1402,14 @@ function renderMsgs(){
   if(!c||!c.messages.length){
     const chips = appMode === "agent"
       ? [
-          ["🔍 Audit workspace", "Inspect the files in this workspace, summarize the architecture, and list the top 3 bugs or improvements worth making."],
-          ["🧪 Run & fix tests", "Find and run the project's build/test suite, diagnose any warnings or failures, and fix them cleanly."],
-          ["⚡ Optimize hot path", "Search this codebase for performance bottlenecks or thread-safety hazards and propose or implement targeted fixes."]
+          ["Audit workspace", "Inspect the files in this workspace, summarize the architecture, and list the top 3 bugs or improvements worth making."],
+          ["Run & fix tests", "Find and run the project's build/test suite, diagnose any warnings or failures, and fix them cleanly."],
+          ["Optimize hot path", "Search this codebase for performance bottlenecks or thread-safety hazards and propose or implement targeted fixes."]
         ]
       : [
-          ["⚡ C++20 Thread Pool", "Write a complete, self-contained C++20 thread pool with futures, graceful shutdown, and a short main() example."],
-          ["🐍 Asyncio Debug", "A Linux asyncio service occasionally hangs on SIGTERM shutdown when workers are blocked on a queue. Explain the 3 most likely causes and show a clean fixed implementation."],
-          ["📦 Structured JSON", "Generate a valid JSON array of 10 Linux developer CLI tools with fields name, category, install_apt, and one_liner."]
+          ["C++20 Thread Pool", "Write a complete, self-contained C++20 thread pool with futures, graceful shutdown, and a short main() example."],
+          ["Asyncio Debug", "A Linux asyncio service occasionally hangs on SIGTERM shutdown when workers are blocked on a queue. Explain the 3 most likely causes and show a clean fixed implementation."],
+          ["Structured JSON", "Generate a valid JSON array of 10 Linux developer CLI tools with fields name, category, install_apt, and one_liner."]
         ];
     const chipHtml = chips.map(([lbl, p]) => `<button class="qchip" data-p="${esc(p)}" onclick="quickPrompt(this.dataset.p)">${esc(lbl)}</button>`).join("");
     el.innerHTML=`<div class="empty"><img src="/icon.svg" style="width:64px;height:64px"><h2>Krater Studio</h2><p>Running <b>${esc(curModel)}</b> natively on your AMD Radeon GPU with DFlash 2 speculative decoding, vision paste, and local coding tools.</p><div class="qchips">${chipHtml}</div></div>`;
@@ -1391,7 +1427,7 @@ function renderMsgs(){
         d.appendChild(im);
       });
       const ua=document.createElement("div");ua.className="uacts";
-      ua.innerHTML=`<button class="act-btn" onclick="editUserMsg(${idx})" title="Edit and resend from here">✎ Edit</button><button class="act-btn" onclick="copyMsg(${idx})" title="Copy prompt">📋 Copy</button>`;
+      ua.innerHTML=`<button class="act-btn" onclick="editUserMsg(${idx})" title="Edit and resend from here">${IC_EDIT}Edit</button><button class="act-btn" onclick="copyMsg(${idx})" title="Copy prompt">${IC_COPY}Copy</button>`;
       wrap.appendChild(d);
       wrap.appendChild(ua);
       el.appendChild(wrap);
@@ -1466,7 +1502,7 @@ async function runGeneration(c){
   }
   await runSingleTurn(c, {
     isAgent,
-    useThinking: thinkingOn,
+    effort: thinkEffort,
     tempOverride: samplingTemp,
     allowedTools: null,
     roleLabel: "",
@@ -1474,6 +1510,29 @@ async function runGeneration(c){
     customApiMsgs: null,
     sharedAbort: null,
   });
+}
+
+function detectThinkingLoop(text){
+  if(!text || text.length < 2400) return false;
+  const tail = text.slice(-4000);
+  const lines = tail.split("\n").map(l => l.trim()).filter(l => l.length >= 24);
+  if(lines.length >= 12){
+    const last = lines[lines.length - 1];
+    let streak = 0;
+    for(let i = lines.length - 1; i >= 0; i--){
+      if(lines[i] === last) streak++;
+      else break;
+    }
+    if(streak >= 8) return true;
+  }
+  // Check for repeating 220-char block repeated 4+ times at the tail
+  if(tail.length >= 1200){
+    const seg = tail.slice(-220);
+    let count = 0, pos = 0;
+    while((pos = tail.indexOf(seg, pos)) !== -1){ count++; pos += 110; }
+    if(count >= 4) return true;
+  }
+  return false;
 }
 
 async function runSpecialistPipeline(c){
@@ -1489,18 +1548,18 @@ async function runSpecialistPipeline(c){
   document.getElementById("sendBtn").textContent = "Send Now ↵";
 
   try {
-    // Stage 1: 🧠 Planner (Read-Only exploration + concise implementation plan)
+    // Stage 1: Planner (Read-Only exploration + concise implementation plan)
     const userContent = taskImgs.length
       ? [{type:"text", text: taskText || "Inspect this task."}, ...taskImgs.map(u=>({type:"image_url", image_url:{url:u}}))]
       : taskText;
-    const planSys = `You are Stage 1 (🧠 Planner) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+    const planSys = `You are Stage 1 (Planner) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
 Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify.${agentsBlock}${extraSys}`;
     const planMsg = await runSingleTurn(c, {
       isAgent: true,
-      useThinking: !!pipelineCfg.plan.think,
+      effort: pipelineCfg.plan.effort || "high",
       tempOverride: pipelineCfg.plan.temp,
       allowedTools: ["list_files", "search_files", "read_file", "web_search"],
-      roleLabel: "🧠 Planner",
+      roleLabel: "Planner",
       roleClass: "plan",
       customApiMsgs: [
         {role: "system", content: planSys},
@@ -1510,15 +1569,15 @@ Your job is READ-ONLY exploration and planning. Use list_files, search_files, an
     });
     if(myCtrl.signal.aborted || !planMsg || !planMsg.text.trim()) return;
 
-    // Stage 2: ⚡ Builder (Fresh context with user request + Planner's plan; full edit/run tools)
-    const buildSys = `You are Stage 2 (⚡ Builder) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+    // Stage 2: Builder (Fresh context with user request + Planner's plan; full edit/run tools)
+    const buildSys = `You are Stage 2 (Builder) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
 You have been handed a concrete plan from the Planner. Implement the changes cleanly using read_file, write_file, edit_file, and run_command. Run builds/tests to verify everything works, then summarize exactly what you changed and the test output.${agentsBlock}${extraSys}`;
     const buildMsg = await runSingleTurn(c, {
       isAgent: true,
-      useThinking: !!pipelineCfg.build.think,
+      effort: pipelineCfg.build.effort || "none",
       tempOverride: pipelineCfg.build.temp,
       allowedTools: null,
-      roleLabel: "⚡ Builder",
+      roleLabel: "Builder",
       roleClass: "build",
       customApiMsgs: [
         {role: "system", content: buildSys},
@@ -1528,16 +1587,16 @@ You have been handed a concrete plan from the Planner. Implement the changes cle
     });
     if(myCtrl.signal.aborted || pipelineMode !== "plan-build-review" || !buildMsg) return;
 
-    // Stage 3: 🔍 Reviewer (Fresh context; audits changes & runs verification commands)
+    // Stage 3: Reviewer (Fresh context; audits changes & runs verification commands)
     const changedSummary = (buildMsg.toolLogs || []).map(t => `- ${t.summary}`).join("\n") || "(no tool edits recorded)";
-    const reviewSys = `You are Stage 3 (🔍 Reviewer) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+    const reviewSys = `You are Stage 3 (Reviewer) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
 Independently audit the Builder's work using read_file, search_files, list_files, and run_command (e.g. git diff, tests, linters). Check for bugs, regressions, edge cases, or missed requirements. Give a concise final verdict (PASS or NEEDS FIXES) with exact verification results.${agentsBlock}${extraSys}`;
     await runSingleTurn(c, {
       isAgent: true,
-      useThinking: !!pipelineCfg.review.think,
+      effort: pipelineCfg.review.effort || "high",
       tempOverride: pipelineCfg.review.temp,
       allowedTools: ["list_files", "search_files", "read_file", "run_command", "web_search"],
-      roleLabel: "🔍 Reviewer",
+      roleLabel: "Reviewer",
       roleClass: "review",
       customApiMsgs: [
         {role: "system", content: reviewSys},
@@ -1557,7 +1616,7 @@ Independently audit the Builder's work using read_file, search_files, list_files
 
 async function runSingleTurn(c, opts){
   const isAgent = !!opts.isAgent;
-  const useThinking = opts.useThinking !== undefined ? !!opts.useThinking : thinkingOn;
+  const effort = opts.effort || thinkEffort;
   const tempVal = opts.tempOverride !== undefined ? opts.tempOverride : samplingTemp;
   const aiMsg={
     role:"assistant",
@@ -1632,7 +1691,7 @@ async function runSingleTurn(c, opts){
     document.getElementById("sendBtn").textContent="Send Now ↵";
   }
   const t0=performance.now();
-  let tFirst=null, tThinkStart=null, totalToks=0, totalGenMs=0;
+  let tFirst=null, tFirstAnswer=null, tThinkStart=null, totalToks=0, totalGenMs=0, thinkLoopAborted=false;
 
   const waitTimer = setInterval(()=>{
     if(!tFirst && aiMsg.live){
@@ -1649,8 +1708,8 @@ async function runSingleTurn(c, opts){
   const recentToolSigs = [];
   try{
     for(let step=0; step<MAX_STEPS; step++){
-      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:useThinking?"high":"none"};
-      if(!useThinking) body.chat_template_kwargs={enable_thinking:false};
+      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:effort};
+      if(effort === "none") body.chat_template_kwargs={enable_thinking:false};
       if(tempVal !== "auto"){
         const tv = parseFloat(tempVal);
         if(!Number.isNaN(tv)) body.temperature = tv;
@@ -1714,12 +1773,21 @@ async function runSingleTurn(c, opts){
                 if(!tThinkStart) tThinkStart=now;
                 aiMsg.thinking+=rc;
                 aiMsg.thinkSec=((now-tThinkStart)/1000).toFixed(1);
+                if(stepChunks % 24 === 0 && detectThinkingLoop(aiMsg.thinking)){
+                  thinkLoopAborted = true;
+                  aiMsg.text += `\n\n*Stopped repetitive thinking loop automatically — try switching Think to Low/Off or clicking Retry.*`;
+                  try { await reader.cancel(); } catch(_) {}
+                  break;
+                }
               }
-              if(ct){stepText+=ct; aiMsg.text+=ct;}
+              if(ct){
+                if(!tFirstAnswer) tFirstAnswer=now;
+                stepText+=ct; aiMsg.text+=ct;
+              }
               const dt=Math.max((now-stepFirst)/1000,0.05);
               const ttft=((tFirst-t0)/1000).toFixed(2);
               const tps=((stepToks||stepChunks)/dt).toFixed(0);
-              aiMsg.meta=`⚡ ${tps} tok/s · TTFT ${ttft}s`;
+              aiMsg.meta=`${tps} tok/s · TTFT ${ttft}s`;
               document.getElementById("fSpeed").textContent=`${tps} tok/s`;
               document.getElementById("fSpeed").style.color="var(--ok)";
               schedulePatch();
@@ -1739,10 +1807,12 @@ async function runSingleTurn(c, opts){
             }
           }
         }
+        if(thinkLoopAborted) break;
       }
       const stepFinalToks = stepToks || stepChunks;
       totalToks += stepFinalToks;
       if(stepFirst) totalGenMs += Math.max((stepLast||performance.now())-stepFirst, 10);
+      if(thinkLoopAborted) break;
 
       const calls = Object.keys(tcMap).sort((a,b)=>Number(a)-Number(b)).map(k=>tcMap[k]).filter(x=>x.function.name);
       if(!calls.length) break;
@@ -1802,7 +1872,8 @@ async function runSingleTurn(c, opts){
       const ttft=((tFirst-t0)/1000).toFixed(2);
       const tps=totalToks>1?((totalToks-1)/dt).toFixed(1):(totalToks/dt).toFixed(1);
       const stepNote = aiMsg.toolLogs.length ? ` · ${aiMsg.toolLogs.length} tools` : "";
-      aiMsg.meta=`⚡ ${tps} tok/s · ${totalToks} tok${stepNote} · TTFT ${ttft}s`;
+      const ansNote = (tFirstAnswer && tThinkStart && (tFirstAnswer - tFirst) > 350) ? ` · Answer ${((tFirstAnswer - t0)/1000).toFixed(1)}s` : "";
+      aiMsg.meta=`${tps} tok/s · ${totalToks} tok${stepNote} · TTFT ${ttft}s${ansNote}`;
       document.getElementById("fSpeed").textContent=`${tps} tok/s`;
       document.getElementById("fSpeed").style.color="var(--ok)";
     }
