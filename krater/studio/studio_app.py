@@ -23,7 +23,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agent_tools import BWRAP_BIN, TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool, revert_backups
+from agent_tools import (
+    BWRAP_BIN,
+    TOOL_SCHEMAS,
+    WEB_SEARCH_SCHEMA,
+    _is_binary_file,
+    _resolve_in_workspace,
+    execute_tool,
+    list_workspace_files_flat,
+    read_workspace_git_summary,
+    revert_backups,
+)
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
@@ -467,6 +477,38 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .sec-opt .s-title{font-size:12.5px;font-weight:600;color:#fff;display:flex;align-items:center;gap:6px}
 .sec-opt .s-desc{font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.4}
 .sec-opt .s-chk{margin-left:auto;color:#a5b4fc;font-size:13px;font-weight:700}
+
+/* Live Agent Task Checklist & Antigravity-style Changes Review Bar */
+.plan-box{background:#0e121d;border:1px solid #222b40;border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+.plan-hdr{font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;display:flex;justify-content:space-between}
+.plan-step{display:flex;align-items:center;gap:8px;color:#cbd5e1;padding:2px 0}
+.plan-step.done{color:#64748b}
+.plan-step.in_progress{color:#fff;font-weight:600}
+.plan-step.failed{color:#fca5a5}
+.p-ico{width:14px;height:14px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;flex-shrink:0}
+.p-ico.pending{border:1.5px solid #475569}
+.p-ico.in_progress{border:1.5px solid #818cf8;background:rgba(129,140,248,.22);color:#c7d2fe}
+.p-ico.done{background:rgba(52,211,153,.18);border:1px solid rgba(52,211,153,.5);color:#34d399}
+.p-ico.failed{background:rgba(248,113,113,.18);border:1px solid rgba(248,113,113,.5);color:#f87171}
+.chg-bar{background:#0f1420;border:1px solid #232c42;border-radius:9px;padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;user-select:none;-webkit-user-select:none}
+.chg-stats{display:flex;align-items:center;gap:8px;color:#cbd5e1;font-weight:600}
+.chg-add{color:#34d399;font-family:'JetBrains Mono',monospace}
+.chg-del{color:#f87171;font-family:'JetBrains Mono',monospace}
+
+/* Composer @file & /slash Autocomplete Menu */
+.ac-pop{position:absolute;left:0;bottom:calc(100% + 8px);width:min(440px,100%);max-height:230px;overflow-y:auto;background:#121622;border:1px solid var(--border2);border-radius:10px;padding:5px;box-shadow:0 16px 40px rgba(0,0,0,.65);display:none;flex-direction:column;gap:2px;z-index:90}
+.ac-pop.open{display:flex}
+.ac-item{padding:6px 10px;border-radius:7px;font-size:12.5px;color:#cbd5e1;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ac-item:hover,.ac-item.sel{background:rgba(99,102,241,.2);color:#fff}
+.ac-sub{font-size:11px;color:var(--dim);font-family:'JetBrains Mono',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Review Diff Modal */
+.rev-modal{width:min(920px,94vw);max-height:84vh;background:#0f131e;border:1px solid var(--border2);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.75)}
+.rev-hdr{padding:12px 16px;background:#131826;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.rev-body{padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;user-select:text;-webkit-user-select:text}
+.rev-file{background:#090c12;border:1px solid #1e2536;border-radius:9px;overflow:hidden}
+.rev-fhdr{padding:6px 12px;background:#121725;border-bottom:1px solid #1e2536;font-size:12px;font-family:'JetBrains Mono',monospace;color:#cbd5e1;display:flex;justify-content:space-between}
+.rev-file pre{padding:10px 12px;margin:0;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;overflow-x:auto;white-space:pre-wrap}
 .send{background:var(--accent);color:#fff;border:none;padding:7px 16px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
 .send:hover{background:var(--accent2)}
 .send:disabled{opacity:.5;cursor:default}
@@ -595,6 +637,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <div class="wsbar hidden" id="wsBar">
       <svg class="ic" style="color:#a5b4fc" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       <input class="ws-in" id="wsInput" placeholder="Workspace folder path (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
+      <button class="pill-btn" id="gitBadge" style="display:none" onclick="openWorkspaceGitModal()" title="Click to review live workspace Git status &amp; diff"></button>
       <span class="ctx-badge" id="agentsMdBadge" style="display:none;color:var(--ok);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)" title="Workspace AGENTS.md detected and auto-loaded into Agent Mode">✓ AGENTS.md</span>
       <button class="pill-btn" onclick="pickWorkspace()">Browse</button>
       <button class="pill-btn" id="stepBtn" onclick="cycleMaxSteps()" title="Click to toggle max autonomous agent steps (250 / ∞ / 80)">Steps: 250</button>
@@ -605,9 +648,10 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
       <div class="messages" id="messages" tabindex="0"></div>
       <button class="scroll-btn" id="scrollBtn" title="Scroll to bottom" onclick="scrollToBottom()">↓</button>
       <div class="comp-wrap">
-        <div class="cbox">
+        <div class="cbox" style="position:relative">
+          <div class="ac-pop" id="acPop"></div>
           <div class="img-prev" id="imgPrev"></div>
-          <textarea id="prompt" placeholder="Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
+          <textarea id="prompt" placeholder="Message local LLM... (Type @ to mention workspace files, / for commands, Ctrl+V image)"></textarea>
           <div class="cbar">
             <div style="display:flex;gap:8px;align-items:center">
               <label class="pill-btn" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
@@ -739,6 +783,18 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <button class="pill-btn" onclick="closeLightbox()">Close (Esc)</button>
   </div>
 </div>
+<div class="lightbox" id="revOverlay" onclick="if(event.target===this)closeReviewModal()">
+  <div class="rev-modal">
+    <div class="rev-hdr">
+      <b id="revTitle" style="font-size:14px">Review Changes</b>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="pill-btn" id="revRevertBtn" style="display:none">Revert All Edits</button>
+        <button class="pill-btn" onclick="closeReviewModal()">Close (Esc)</button>
+      </div>
+    </div>
+    <div class="rev-body" id="revBody"></div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -802,6 +858,10 @@ let renamingId = null;
 let diskSyncTimer = null;
 let wsAgentsMd = "";
 let wsAgentsTimer = null;
+let wsFilesCache = [];
+let wsGitSummary = {is_git: false};
+let acItems = [];
+let acIndex = 0;
 
 async function refreshCsrfToken() {
   try {
@@ -1049,14 +1109,44 @@ function setMode(m){
   document.getElementById("modeChat").classList.toggle("on", m==="chat");
   document.getElementById("modeAgent").classList.toggle("on", m==="agent");
   promptEl.placeholder = m==="agent"
-    ? "Give the local agent a coding task in your workspace... (reads/edits files & runs build/tests)"
-    : "Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)";
+    ? "Give the local agent a coding task... (@ to mention files, /plan /review /test /learn)"
+    : "Message local LLM... (@ to attach workspace files, / for commands, Ctrl+V image)";
   if(curView !== "chat") switchView("chat");
   else updateHeaderAndBars();
   renderMsgs();
 }
+async function refreshWorkspaceGitAndFiles(){
+  const gBadge = document.getElementById("gitBadge");
+  if(!workspaceDir){
+    wsFilesCache = [];
+    wsGitSummary = {is_git: false};
+    if(gBadge) gBadge.style.display = "none";
+    return;
+  }
+  try{
+    const [fr, gr] = await Promise.all([
+      apiFetch("/api/workspace-files?workspace=" + encodeURIComponent(workspaceDir)),
+      apiFetch("/api/workspace-git?workspace=" + encodeURIComponent(workspaceDir)),
+    ]);
+    if(fr.ok){ const fd = await fr.json(); wsFilesCache = fd.files || []; }
+    if(gr.ok){
+      wsGitSummary = await gr.json();
+      if(gBadge){
+        if(wsGitSummary.is_git){
+          gBadge.style.display = "inline-flex";
+          const dirtyTxt = wsGitSummary.dirty ? ` · ${wsGitSummary.dirty}M` : " · clean";
+          gBadge.textContent = `${wsGitSummary.branch}${dirtyTxt}`;
+          gBadge.style.color = wsGitSummary.dirty ? "#fcd34d" : "#94a3b8";
+        } else {
+          gBadge.style.display = "none";
+        }
+      }
+    }
+  }catch(_){}
+}
 async function refreshWorkspaceAgentsMd(){
   const badge = document.getElementById("agentsMdBadge");
+  refreshWorkspaceGitAndFiles();
   if(!workspaceDir){
     wsAgentsMd = "";
     if(badge) badge.style.display = "none";
@@ -1126,6 +1216,10 @@ function switchView(v){
 // Global keyboard shortcuts
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
+    if (document.getElementById("revOverlay").classList.contains("open")) {
+      closeReviewModal();
+      return;
+    }
     if (document.getElementById("lightbox").classList.contains("open")) {
       closeLightbox();
       return;
@@ -1489,18 +1583,67 @@ const IC_EDIT = `<svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
   const roleBadge = m.agentRole ? `<span class="role-tag ${esc(m.agentRoleClass||"")}">${esc(m.agentRole)}</span>` : "";
-  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">${IC_COPY}Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">${IC_RETRY}Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">${IC_FORK}Fork</button><button class="act-btn btn-revert" style="display:none" onclick="revertTurnEdits(${idx})" title="Revert all file edits made in this turn">${IC_RETRY}Revert Edits</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">${IC_UP}</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">${IC_DOWN}</button></div>`;
-  patchAiCard(d, m);
+  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="plan-slot"></div><div class="tools-slot"></div><div class="abody"></div><div class="chg-slot"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">${IC_COPY}Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">${IC_RETRY}Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">${IC_FORK}Fork</button><button class="act-btn btn-revert" style="display:none" onclick="revertTurnEdits(${idx})" title="Revert all file edits made in this turn">${IC_RETRY}Revert Edits</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">${IC_UP}</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">${IC_DOWN}</button></div>`;
+  patchAiCard(d, m, idx);
   return d;
 }
 function toolIcon(name){
   if(name==="list_files") return `<svg class="ic" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
   if(name==="search_files") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
   if(name==="read_file") return `<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
-  if(name==="write_file" || name==="edit_file") return IC_EDIT;
+  if(name==="write_file" || name==="edit_file" || name==="multi_edit_file") return IC_EDIT;
+  if(name==="update_plan") return `<svg class="ic" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`;
+  if(name==="git_status" || name==="git_diff") return IC_FORK;
   if(name==="run_command") return SVG_AGENT;
   if(name==="web_search") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
   return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>`;
+}
+function summarizeTurnChanges(m){
+  const files = new Map();
+  (m.toolLogs || []).forEach(t => {
+    if(t.ok && t.file && (t.name === "write_file" || t.name === "edit_file" || t.name === "multi_edit_file")){
+      const prev = files.get(t.file) || {file: t.file, added: 0, removed: 0, diffs: []};
+      prev.added += (t.added || 0);
+      prev.removed += (t.removed || 0);
+      if(t.diff) prev.diffs.push(t.diff);
+      files.set(t.file, prev);
+    }
+  });
+  let totalAdd = 0, totalRem = 0;
+  files.forEach(v => { totalAdd += v.added; totalRem += v.removed; });
+  return {count: files.size, added: totalAdd, removed: totalRem, list: Array.from(files.values())};
+}
+function closeReviewModal(){
+  document.getElementById("revOverlay").classList.remove("open");
+}
+function openTurnReviewModal(idx){
+  const c = chats.find(x => x.id === curId);
+  const m = c?.messages?.[idx];
+  if(!m) return;
+  const chg = summarizeTurnChanges(m);
+  document.getElementById("revTitle").textContent = `${chg.count} file${chg.count===1?'':'s'} changed (+${chg.added} -${chg.removed})`;
+  const rBtn = document.getElementById("revRevertBtn");
+  if(m.fileBackups?.length && !m.reverted){
+    rBtn.style.display = "inline-flex";
+    rBtn.onclick = () => { closeReviewModal(); revertTurnEdits(idx); };
+  } else {
+    rBtn.style.display = "none";
+  }
+  const body = document.getElementById("revBody");
+  body.innerHTML = chg.list.map(f =>
+    `<div class="rev-file"><div class="rev-fhdr"><span>${esc(f.file)}</span><span><span class="chg-add">+${f.added}</span> <span class="chg-del">-${f.removed}</span></span></div><pre>${renderDiffHtml(f.diffs.join("\n"))}</pre></div>`
+  ).join("") || `<p style="color:var(--muted)">No diffs recorded.</p>`;
+  document.getElementById("revOverlay").classList.add("open");
+}
+async function openWorkspaceGitModal(){
+  await refreshWorkspaceGitAndFiles();
+  document.getElementById("revTitle").textContent = `Workspace Git (${wsGitSummary.branch || "repo"} · ${wsGitSummary.dirty || 0} modified)`;
+  document.getElementById("revRevertBtn").style.display = "none";
+  const body = document.getElementById("revBody");
+  const stHtml = wsGitSummary.status ? `<div class="rev-file"><div class="rev-fhdr"><span>git status --short</span></div><pre>${esc(wsGitSummary.status)}</pre></div>` : "";
+  const dfHtml = wsGitSummary.diff ? `<div class="rev-file"><div class="rev-fhdr"><span>git diff HEAD</span></div><pre>${renderDiffHtml(wsGitSummary.diff)}</pre></div>` : `<p style="color:var(--muted);font-size:13px">Working tree is clean.</p>`;
+  body.innerHTML = stHtml + dfHtml;
+  document.getElementById("revOverlay").classList.add("open");
 }
 function formatToolBody(t){
   if(t.diff){
@@ -1509,13 +1652,26 @@ function formatToolBody(t){
   }
   return esc(t.output || "");
 }
-function patchAiCard(d, m){
+function patchAiCard(d, m, idx){
   d.querySelector(".speed").textContent=m.meta||"";
   const st=d.querySelector(".status-slot");
-  if(m.live && m.status){
+  if(m.live && m.status && !st.querySelector(".approve-bar")){
     st.innerHTML=`<div class="status-pill"><span class="pdot"></span>${esc(m.status)}</div>`;
-  } else {
+  } else if(!m.live) {
     st.innerHTML="";
+  }
+  const pslot = d.querySelector(".plan-slot");
+  if(pslot){
+    if(m.planSteps && m.planSteps.length){
+      const doneN = m.planSteps.filter(s => s.status === "done").length;
+      const rows = m.planSteps.map(s => {
+        const sym = s.status === "done" ? "✓" : (s.status === "in_progress" ? "•" : (s.status === "failed" ? "!" : ""));
+        return `<div class="plan-step ${esc(s.status)}"><span class="p-ico ${esc(s.status)}">${sym}</span><span>${esc(s.title)}</span></div>`;
+      }).join("");
+      pslot.innerHTML = `<div class="plan-box"><div class="plan-hdr"><span>Task Plan</span><span>${doneN} / ${m.planSteps.length}</span></div>${rows}</div>`;
+    } else {
+      pslot.innerHTML = "";
+    }
   }
   const det=d.querySelector("details.think");
   if(m.thinking){
@@ -1563,6 +1719,15 @@ function patchAiCard(d, m){
   }
   const body=d.querySelector(".abody");
   body.innerHTML=m.text?renderMd(m.text):"";
+  const cslot = d.querySelector(".chg-slot");
+  if(cslot){
+    const chg = summarizeTurnChanges(m);
+    if(!m.live && chg.count > 0 && idx !== undefined){
+      cslot.innerHTML = `<div class="chg-bar"><div class="chg-stats"><span>${chg.count} file${chg.count===1?'':'s'} changed</span><span class="chg-add">+${chg.added}</span><span class="chg-del">-${chg.removed}</span>${m.reverted?'<span style="color:var(--dim)">(Reverted)</span>':''}</div><button class="pill-btn" onclick="openTurnReviewModal(${idx})">${IC_EDIT}Review</button></div>`;
+    } else {
+      cslot.innerHTML = "";
+    }
+  }
   const acts=d.querySelector(".mactions");
   if(acts){
     acts.style.display=m.live?"none":"flex";
@@ -1698,19 +1863,168 @@ function renderPendingImgs(){
     el.appendChild(pill);
   });
 }
+const SLASH_COMMANDS = [
+  {cmd: "/plan", desc: "Explore workspace and write a step-by-step plan (no edits)"},
+  {cmd: "/review", desc: "Audit current Git diff for bugs, edge cases, and regressions"},
+  {cmd: "/test", desc: "Run the workspace build/test suite and fix any failures"},
+  {cmd: "/learn", desc: "Append a reusable project rule to workspace AGENTS.md"},
+  {cmd: "/compact", desc: "Summarize older turns to free context window"},
+  {cmd: "/clear", desc: "Start a fresh conversation session"},
+];
+
+const acPopEl = document.getElementById("acPop");
+function hideAc(){ acItems = []; acIndex = 0; acPopEl.classList.remove("open"); acPopEl.innerHTML = ""; }
+function renderAc(){
+  if(!acItems.length){ hideAc(); return; }
+  acPopEl.innerHTML = acItems.map((it, idx) =>
+    `<div class="ac-item${idx===acIndex?' sel':''}" onmousedown="event.preventDefault();applyAcItem(${idx})"><b>${esc(it.label)}</b><span class="ac-sub">${esc(it.sub||"")}</span></div>`
+  ).join("");
+  acPopEl.classList.add("open");
+}
+async function attachWorkspaceFile(relPath){
+  if(!workspaceDir || !relPath) return;
+  try{
+    const r = await apiFetch(`/api/workspace-read?workspace=${encodeURIComponent(workspaceDir)}&path=${encodeURIComponent(relPath)}`);
+    const d = await r.json();
+    if(d.ok){
+      if(!pendingDocs.some(x => x.filename === d.filename)){
+        pendingDocs.push({filename: d.filename, text: d.text, chars: d.chars});
+        renderPendingImgs();
+      }
+      toast(`Pinned @${d.filename}`);
+    } else {
+      toast(d.error || "Could not pin file");
+    }
+  }catch(_){}
+}
+function applyAcItem(idx){
+  const it = acItems[idx];
+  if(!it) return;
+  if(it.kind === "slash"){
+    promptEl.value = it.label + " ";
+    hideAc();
+    promptEl.focus();
+  } else if(it.kind === "file"){
+    const val = promptEl.value;
+    const pos = promptEl.selectionStart || val.length;
+    const before = val.slice(0, pos);
+    const after = val.slice(pos);
+    const replaced = before.replace(/@[^\s@]*$/, "@" + it.label + " ");
+    promptEl.value = replaced + after;
+    hideAc();
+    promptEl.focus();
+    attachWorkspaceFile(it.label);
+  }
+}
+function updateComposerAc(){
+  const val = promptEl.value;
+  const pos = promptEl.selectionStart || val.length;
+  const before = val.slice(0, pos);
+  if(val.startsWith("/") && !val.includes(" ") && !val.includes("\n")){
+    const q = val.toLowerCase();
+    acItems = SLASH_COMMANDS.filter(s => s.cmd.startsWith(q)).map(s => ({kind:"slash", label:s.cmd, sub:s.desc}));
+    acIndex = 0;
+    renderAc();
+    return;
+  }
+  const fm = before.match(/(?:^|\s)@([^\s@]*)$/);
+  if(fm && workspaceDir && wsFilesCache.length){
+    const q = fm[1].toLowerCase();
+    acItems = wsFilesCache.filter(f => f.toLowerCase().includes(q)).slice(0, 10).map(f => ({kind:"file", label:f, sub:"workspace file"}));
+    acIndex = 0;
+    renderAc();
+    return;
+  }
+  hideAc();
+}
+
 const promptEl = document.getElementById("prompt");
-promptEl.addEventListener("input", ()=>{promptEl.style.height="40px";promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px"});
+promptEl.addEventListener("input", ()=>{
+  promptEl.style.height="40px";
+  promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px";
+  updateComposerAc();
+});
 promptEl.addEventListener("paste",e=>{
   for(const it of (e.clipboardData?.items||[])){
     if(it.type.startsWith("image/")){const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs()};r.readAsDataURL(it.getAsFile())}
   }
 });
-promptEl.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMsg()}});
+promptEl.addEventListener("keydown",e=>{
+  if(acPopEl.classList.contains("open") && acItems.length){
+    if(e.key==="ArrowDown"){e.preventDefault();acIndex=(acIndex+1)%acItems.length;renderAc();return}
+    if(e.key==="ArrowUp"){e.preventDefault();acIndex=(acIndex-1+acItems.length)%acItems.length;renderAc();return}
+    if(e.key==="Tab" || (e.key==="Enter" && !e.shiftKey)){e.preventDefault();applyAcItem(acIndex);return}
+    if(e.key==="Escape"){e.preventDefault();hideAc();return}
+  }
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMsg()}
+});
 function stopGen(){if(abortCtrl){abortCtrl.abort();abortCtrl=null}}
 
+async function handleSlashCommand(raw){
+  const parts = raw.trim().split(/\s+/);
+  const cmd = parts[0].toLowerCase();
+  const rest = raw.trim().slice(cmd.length).trim();
+  if(cmd === "/clear"){
+    newChat();
+    toast("Started fresh session");
+    return true;
+  }
+  if(cmd === "/learn"){
+    if(!workspaceDir){ toast("Set a Workspace folder first to use /learn"); return true; }
+    if(!rest){ toast("Usage: /learn <rule to save in AGENTS.md>"); return true; }
+    const r = await apiFetch("/api/workspace-learn", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({workspace: workspaceDir, note: rest}),
+    });
+    const d = await r.json();
+    if(d.ok){
+      await refreshWorkspaceAgentsMd();
+      toast("Saved rule to AGENTS.md!");
+    } else {
+      toast(d.error || "Could not save rule");
+    }
+    return true;
+  }
+  if(cmd === "/compact"){
+    const c = chats.find(x => x.id === curId);
+    if(!c || c.messages.length < 4){ toast("Session is already compact"); return true; }
+    const older = c.messages.slice(0, -2).map(m => `${m.role}: ${(m.text||"").slice(0, 260)}`).join("\n");
+    c.messages = [
+      {role: "user", text: "[Compacted earlier conversation context]\n" + older.slice(0, 6000)},
+      ...c.messages.slice(-2),
+    ];
+    saveChats();renderMsgs();
+    toast("Compacted earlier messages!");
+    return true;
+  }
+  if(cmd === "/plan"){
+    if(appMode !== "agent") setMode("agent");
+    promptEl.value = `Inspect the workspace (read-only — do not edit files yet), call update_plan with concrete steps, and write a detailed implementation plan for: ${rest || "the current task."}`;
+    return false;
+  }
+  if(cmd === "/review"){
+    if(appMode !== "agent") setMode("agent");
+    promptEl.value = `Use git_status and git_diff to review all uncommitted changes in this workspace. Identify any bugs, security issues, edge cases, or missing tests, and give a clear PASS or NEEDS FIXES summary.${rest ? " Focus on: " + rest : ""}`;
+    return false;
+  }
+  if(cmd === "/test"){
+    if(appMode !== "agent") setMode("agent");
+    promptEl.value = `Find and run the workspace's build and test suite using run_command, diagnose any compiler warnings or test failures, fix them cleanly, and re-run to verify everything passes.${rest ? " Extra instructions: " + rest : ""}`;
+    return false;
+  }
+  return false;
+}
+
 async function sendMsg(){
-  const text=promptEl.value.trim();
+  hideAc();
+  let text=promptEl.value.trim();
   if(!text&&!pendingImgs.length&&!pendingDocs.length) return;
+  if(text.startsWith("/")){
+    const handled = await handleSlashCommand(text);
+    if(handled){ promptEl.value=""; promptEl.style.height="40px"; return; }
+    text = promptEl.value.trim();
+  }
   // "Send Now": if already streaming, abort the current response cleanly and immediately send the new prompt
   if(abortCtrl){
     abortCtrl.abort();
@@ -1826,12 +2140,12 @@ You have been handed a concrete plan from the Planner. Implement the changes cle
     // Stage 3: Reviewer (Fresh context; audits changes & runs verification commands)
     const changedSummary = (buildMsg.toolLogs || []).map(t => `- ${t.summary}`).join("\n") || "(no tool edits recorded)";
     const reviewSys = `You are Stage 3 (Reviewer) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
-Independently audit the Builder's work using read_file, search_files, list_files, and run_command (e.g. git diff, tests, linters). Check for bugs, regressions, edge cases, or missed requirements. Give a concise final verdict (PASS or NEEDS FIXES) with exact verification results.${agentsBlock}${extraSys}`;
-    await runSingleTurn(c, {
+Independently audit the Builder's work using git_status, git_diff, read_file, search_files, list_files, and run_command (tests, linters). Check for bugs, regressions, edge cases, or missed requirements. End your response with an explicit verdict: either **PASS** or **NEEDS FIXES** followed by the exact issues to fix.${agentsBlock}${extraSys}`;
+    const reviewMsg = await runSingleTurn(c, {
       isAgent: true,
       effort: pipelineCfg.review.effort || "high",
       tempOverride: pipelineCfg.review.temp,
-      allowedTools: ["list_files", "search_files", "read_file", "run_command", "web_search"],
+      allowedTools: ["list_files", "search_files", "read_file", "git_status", "git_diff", "run_command", "web_search"],
       roleLabel: "Reviewer",
       roleClass: "review",
       customApiMsgs: [
@@ -1840,6 +2154,22 @@ Independently audit the Builder's work using read_file, search_files, list_files
       ],
       sharedAbort: myCtrl,
     });
+    // Self-healing autofix pass: if Reviewer flags NEEDS FIXES, hand off to Builder for 1 targeted repair pass
+    if(!myCtrl.signal.aborted && reviewMsg && /NEEDS\s+FIXES/i.test(reviewMsg.text || "")){
+      await runSingleTurn(c, {
+        isAgent: true,
+        effort: pipelineCfg.build.effort || "low",
+        tempOverride: pipelineCfg.build.temp,
+        allowedTools: null,
+        roleLabel: "Builder · Autofix",
+        roleClass: "build",
+        customApiMsgs: [
+          {role: "system", content: buildSys},
+          {role: "user", content: `Original user request:\n${taskText}\n\n---\nThe Reviewer flagged issues:\n${reviewMsg.text}\n\nFix every issue cleanly and re-run verification tests.`},
+        ],
+        sharedAbort: myCtrl,
+      });
+    }
   } finally {
     if(abortCtrl === myCtrl){
       abortCtrl = null;
@@ -1901,7 +2231,7 @@ async function runSingleTurn(c, opts){
       const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
       apiMsgs.push({
         role: "system",
-        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
+        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nTools available: list_files, search_files, read_file, write_file, edit_file, multi_edit_file, update_plan, git_status, git_diff, run_command.\nFor multi-step tasks, call update_plan early and keep step statuses updated as you progress. Prefer multi_edit_file when making multiple edits in one file, verify changes with build/tests, and never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
       });
     } else if(customSysPrompt.trim()){
       apiMsgs.push({role: "system", content: customSysPrompt.trim()});
@@ -2085,7 +2415,7 @@ async function runSingleTurn(c, opts){
               continue;
             }
           }
-        } else if(securityPolicy === "review" && (tc.function.name === "write_file" || tc.function.name === "edit_file")){
+        } else if(securityPolicy === "review" && (tc.function.name === "write_file" || tc.function.name === "edit_file" || tc.function.name === "multi_edit_file")){
           const targetPath = String(parsedArgs.path || "");
           const allowed = await askActionApproval(aiCard, `Approve ${tc.function.name}?`, targetPath);
           if(!allowed){
@@ -2118,7 +2448,13 @@ async function runSingleTurn(c, opts){
         logEntry.summary = tj.summary || tc.function.name;
         logEntry.output = tj.output || "";
         logEntry.diff = tj.diff || "";
+        logEntry.file = tj.file || "";
+        logEntry.added = tj.added || 0;
+        logEntry.removed = tj.removed || 0;
         logEntry.running = false;
+        if(tj.ok && Array.isArray(tj.plan)){
+          aiMsg.planSteps = tj.plan;
+        }
         // Record first snapshot per file in this turn so 1-click Revert Edits restores exact pre-turn state
         if(tj.ok && tj.backup && tj.backup.path){
           if(!aiMsg.fileBackups) aiMsg.fileBackups = [];
@@ -2164,7 +2500,9 @@ async function runSingleTurn(c, opts){
       document.getElementById("sendBtn").textContent="Send ↵";
     }
     saveChats();
-    if(aiCard && aiCard.isConnected) patchAiCard(aiCard, aiMsg);
+    if(isAgent) refreshWorkspaceGitAndFiles();
+    const myIdx = c.messages.indexOf(aiMsg);
+    if(aiCard && aiCard.isConnected) patchAiCard(aiCard, aiMsg, myIdx);
     else renderMsgs();
   }
   return aiMsg;
@@ -2507,6 +2845,36 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             ws = qs.get("workspace", [""])[0]
             self._send_json(read_workspace_agents_md(ws))
+        elif self.path.startswith("/api/workspace-files"):
+            if not self._check_csrf():
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ws = qs.get("workspace", [""])[0]
+            self._send_json({"files": list_workspace_files_flat(ws)})
+        elif self.path.startswith("/api/workspace-git"):
+            if not self._check_csrf():
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ws = qs.get("workspace", [""])[0]
+            self._send_json(read_workspace_git_summary(ws))
+        elif self.path.startswith("/api/workspace-read"):
+            if not self._check_csrf():
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ws_str = qs.get("workspace", [""])[0]
+            rel = qs.get("path", [""])[0]
+            try:
+                ws = Path(os.path.expanduser(ws_str.strip())).resolve()
+                fp = _resolve_in_workspace(ws, rel)
+                if not fp.is_file() or _is_binary_file(fp):
+                    self._send_json({"ok": False, "error": "Cannot attach binary or missing file"}, 400)
+                    return
+                txt = fp.read_text(encoding="utf-8", errors="replace")
+                if len(txt) > MAX_DOC_CHARS:
+                    txt = txt[:MAX_DOC_CHARS] + f"\n... [truncated at {MAX_DOC_CHARS} chars]"
+                self._send_json({"ok": True, "filename": str(fp.relative_to(ws)), "text": txt, "chars": len(txt)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
         elif self.path == "/api/tools":
             if not self._check_csrf():
                 return
@@ -2772,6 +3140,30 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
+        elif parsed.path == "/api/workspace-learn":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 32768:
+                self._send_json({"ok": False, "error": "invalid payload"}, 400)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                ws_str = str(req_data.get("workspace", "")).strip()
+                note = str(req_data.get("note", "")).strip()
+                if not ws_str or not note:
+                    self._send_json({"ok": False, "error": "workspace and note are required"}, 400)
+                    return
+                ws = Path(os.path.expanduser(ws_str)).resolve()
+                if not ws.is_dir():
+                    self._send_json({"ok": False, "error": "workspace directory does not exist"}, 400)
+                    return
+                target = _resolve_in_workspace(ws, "AGENTS.md")
+                existing = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else "# Workspace Agent Rules\n"
+                if not existing.endswith("\n"):
+                    existing += "\n"
+                target.write_text(existing + f"- {note}\n", encoding="utf-8")
+                self._send_json({"ok": True, "path": str(target)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
         elif parsed.path == "/api/feedback":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 65536:

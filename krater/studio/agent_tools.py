@@ -114,6 +114,78 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "multi_edit_file",
+            "description": "Apply multiple non-overlapping exact string replacements to a single file atomically in one call.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative path inside workspace"},
+                    "edits": {
+                        "type": "array",
+                        "description": "Ordered list of {target, replacement} edits to apply",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {"type": "string", "description": "Exact existing text to replace"},
+                                "replacement": {"type": "string", "description": "Replacement text"},
+                            },
+                            "required": ["target", "replacement"],
+                        },
+                    },
+                },
+                "required": ["path", "edits"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_plan",
+            "description": "Create or update the live task checklist shown to the user during multi-step tasks (3-8 concise steps).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "description": "Short imperative step title (2-7 words)"},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "failed"]},
+                            },
+                            "required": ["title", "status"],
+                        },
+                    },
+                },
+                "required": ["steps"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "git_status",
+            "description": "Inspect the current Git branch and modified/untracked files in the workspace.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "git_diff",
+            "description": "Read the current unified Git diff in the workspace (optionally scoped to a relative file path).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Optional relative file path to diff"},
+                    "staged": {"type": "boolean", "description": "Show staged (--cached) diff instead of working tree"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_command",
             "description": "Run a shell command inside the workspace directory (e.g. build scripts, compilers, tests).",
             "parameters": {
@@ -317,6 +389,9 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
                     "summary": f"Updated {rel_label} (+{added} -{removed})",
                     "output": f"Successfully updated {rel_label} ({len(content)} bytes, +{added} -{removed} lines).",
                     "diff": diff_txt,
+                    "file": rel_label,
+                    "added": added,
+                    "removed": removed,
                     "backup": backup,
                 }
             diff_preview = "\n".join(f"+{ln}" for ln in content.splitlines()[:28])
@@ -327,6 +402,9 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
                 "summary": f"Wrote {rel_label} (+{nlines} lines)",
                 "output": f"Successfully wrote {rel_label} ({len(content)} bytes, {nlines} lines).",
                 "diff": diff_preview,
+                "file": rel_label,
+                "added": nlines,
+                "removed": 0,
                 "backup": backup,
             }
 
@@ -351,7 +429,93 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
                 "summary": f"Edited {rel_label} (+{added} -{removed})",
                 "output": f"Applied {count} replacement(s) in {rel_label} (+{added} -{removed} lines).",
                 "diff": diff_txt,
+                "file": rel_label,
+                "added": added,
+                "removed": removed,
                 "backup": backup,
+            }
+
+        if name == "multi_edit_file":
+            rel = str(args.get("path", ""))
+            edits = args.get("edits") or []
+            fp = _resolve_in_workspace(ws, rel)
+            if not fp.is_file():
+                return {"ok": False, "summary": f"multi_edit_file {rel} (missing)", "output": f"File not found: {rel}"}
+            if not isinstance(edits, list) or not edits:
+                return {"ok": False, "summary": f"multi_edit_file {rel} (empty edits)", "output": "Error: edits array is required."}
+            rel_label = str(fp.relative_to(ws))
+            old = fp.read_text(encoding="utf-8")
+            cur = old
+            for idx, item in enumerate(edits, 1):
+                t = str((item or {}).get("target", ""))
+                r = str((item or {}).get("replacement", ""))
+                if not t or t not in cur:
+                    return {
+                        "ok": False,
+                        "summary": f"multi_edit_file {rel_label} (edit #{idx} not found)",
+                        "output": f"Error: edit #{idx} target string not found in {rel_label}. No changes were written.",
+                    }
+                cur = cur.replace(t, r, 1)
+            fp.write_text(cur, encoding="utf-8")
+            diff_txt, added, removed = _make_diff(old, cur, rel_label)
+            backup = {"path": rel_label, "existed": True, "old_content": old if len(old) <= 250000 else None}
+            return {
+                "ok": True,
+                "summary": f"Multi-edited {rel_label} ({len(edits)} edits, +{added} -{removed})",
+                "output": f"Applied {len(edits)} atomic edits in {rel_label} (+{added} -{removed} lines).",
+                "diff": diff_txt,
+                "file": rel_label,
+                "added": added,
+                "removed": removed,
+                "backup": backup,
+            }
+
+        if name == "update_plan":
+            raw_steps = args.get("steps") or []
+            clean_steps = []
+            for s in raw_steps[:12]:
+                if isinstance(s, dict) and s.get("title"):
+                    st = str(s.get("status", "pending")).lower()
+                    if st not in ("pending", "in_progress", "done", "failed"):
+                        st = "pending"
+                    clean_steps.append({"title": str(s["title"]).strip()[:90], "status": st})
+            done_n = sum(1 for s in clean_steps if s["status"] == "done")
+            return {
+                "ok": True,
+                "summary": f"Updated plan ({done_n}/{len(clean_steps)} done)",
+                "output": "\n".join(f"[{s['status']}] {s['title']}" for s in clean_steps) or "Plan cleared.",
+                "plan": clean_steps,
+            }
+
+        if name == "git_status":
+            proc = subprocess.run(["git", "status", "--short", "--branch"], cwd=str(ws), capture_output=True, text=True, timeout=10)
+            out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+            if proc.returncode != 0:
+                return {"ok": False, "summary": "git_status (not a git repo)", "output": out or "Not a git repository."}
+            lines = out.splitlines()
+            branch = lines[0].replace("## ", "").strip() if lines else "git"
+            dirty = max(0, len(lines) - 1)
+            return {"ok": True, "summary": f"Git status ({branch}, {dirty} changed)", "output": out}
+
+        if name == "git_diff":
+            rel = str(args.get("path", "") or "").strip()
+            staged = bool(args.get("staged", False))
+            cmd = ["git", "diff"]
+            if staged:
+                cmd.append("--cached")
+            if rel:
+                target_p = _resolve_in_workspace(ws, rel)
+                cmd += ["--", str(target_p.relative_to(ws))]
+            proc = subprocess.run(cmd, cwd=str(ws), capture_output=True, text=True, timeout=15)
+            out = (proc.stdout or "").strip()
+            if proc.returncode != 0:
+                return {"ok": False, "summary": "git_diff failed", "output": (proc.stderr or "git diff failed").strip()}
+            shown = out[:MAX_READ_CHARS] + ("\n... (diff truncated)" if len(out) > MAX_READ_CHARS else "")
+            return {
+                "ok": True,
+                "summary": f"Git diff{' ' + rel if rel else ''} ({len(out.splitlines())} lines)",
+                "output": shown or "(no diff)",
+                "diff": "\n".join(out.splitlines()[:80]) if out else "",
             }
 
         if name == "run_command":
@@ -450,3 +614,50 @@ def revert_backups(workspace_str: str, backups: list) -> dict:
         except Exception as exc:
             skipped.append(f"{item.get('path', '?')}: {exc}")
     return {"ok": len(restored) > 0, "restored": restored, "skipped": skipped}
+
+
+def list_workspace_files_flat(workspace_str: str, limit: int = 800) -> list[str]:
+    if not workspace_str or not workspace_str.strip():
+        return []
+    ws = Path(os.path.expanduser(workspace_str.strip())).resolve()
+    if not ws.is_dir():
+        return []
+    files = []
+    for dp, dns, fns in os.walk(ws):
+        dns[:] = sorted(x for x in dns if x not in SKIP_DIRS and not x.startswith("."))
+        for fn in sorted(fns):
+            if fn.startswith(".") and fn not in (".gitignore", ".env.example"):
+                continue
+            files.append(str((Path(dp) / fn).relative_to(ws)))
+            if len(files) >= limit:
+                return files
+    return files
+
+
+def read_workspace_git_summary(workspace_str: str) -> dict:
+    if not workspace_str or not workspace_str.strip():
+        return {"is_git": False}
+    ws = Path(os.path.expanduser(workspace_str.strip())).resolve()
+    if not ws.is_dir():
+        return {"is_git": False}
+    try:
+        p = subprocess.run(["git", "status", "--porcelain", "--branch"], cwd=str(ws), capture_output=True, text=True, timeout=5)
+        if p.returncode != 0:
+            return {"is_git": False}
+        lines = (p.stdout or "").splitlines()
+        head = lines[0].replace("## ", "").split("...")[0].strip() if lines else "HEAD"
+        dirty = max(0, len(lines) - 1)
+        d = subprocess.run(["git", "diff", "HEAD"], cwd=str(ws), capture_output=True, text=True, timeout=8)
+        diff_txt = (d.stdout or "").strip()
+        if not diff_txt and dirty > 0:
+            d2 = subprocess.run(["git", "diff"], cwd=str(ws), capture_output=True, text=True, timeout=8)
+            diff_txt = (d2.stdout or "").strip()
+        return {
+            "is_git": True,
+            "branch": head,
+            "dirty": dirty,
+            "status": "\n".join(lines[1:60]),
+            "diff": diff_txt[:64000],
+        }
+    except Exception:
+        return {"is_git": False}
