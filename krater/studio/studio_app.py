@@ -298,6 +298,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
       <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
       <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/pengvin-review)" oninput="saveWorkspace(this.value)">
       <button class="pill-btn" onclick="pickWorkspace()">Browse...</button>
+      <button class="pill-btn" id="stepBtn" onclick="cycleMaxSteps()" title="Click to toggle max autonomous agent steps (250 / ∞ / 80)">Steps: 250</button>
     </div>
 
     <!-- Chatbox View -->
@@ -396,6 +397,8 @@ let curId = chats[0]?.id || null;
 let curModel = localStorage.getItem("krater_model") || "qwen4-128k";
 let appMode = localStorage.getItem("krater_mode") || "chat";
 let workspaceDir = localStorage.getItem("krater_workspace") || "";
+let maxAgentSteps = parseInt(localStorage.getItem("krater_max_steps") ?? "250", 10);
+if (Number.isNaN(maxAgentSteps)) maxAgentSteps = 250;
 let agentTools = [];
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
@@ -480,6 +483,19 @@ function setMode(m){
     : "Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)";
 }
 function saveWorkspace(v){workspaceDir = v.trim(); localStorage.setItem("krater_workspace", workspaceDir);}
+function renderStepBtn(){
+  const b = document.getElementById("stepBtn");
+  b.textContent = maxAgentSteps === 0 ? "Steps: ∞" : `Steps: ${maxAgentSteps}`;
+  b.classList.toggle("on", maxAgentSteps === 0);
+}
+function cycleMaxSteps(){
+  const order = [250, 0, 80];
+  const next = order[(order.indexOf(maxAgentSteps) + 1) % order.length];
+  maxAgentSteps = next;
+  localStorage.setItem("krater_max_steps", String(maxAgentSteps));
+  renderStepBtn();
+  toast(maxAgentSteps === 0 ? "Agent steps set to Unlimited (click Stop anytime)" : `Agent step limit set to ${maxAgentSteps}`);
+}
 function pickWorkspace(){
   if(window.webkit?.messageHandlers?.kraterFolder){
     window.webkit.messageHandlers.kraterFolder.postMessage("pick");
@@ -871,6 +887,10 @@ async function runGeneration(c){
   c.messages.slice(0,-1).forEach(m=>{
     if(m.role==="user"&&m.images?.length){
       apiMsgs.push({role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
+    } else if(m.role==="assistant" && m.toolLogs?.length){
+      const logSummary = m.toolLogs.slice(-40).map(t => `- ${t.summary}`).join("\n");
+      const combined = (m.text || "").trim() + `\n\n[Completed tool actions in this turn:\n${logSummary}\n]`;
+      apiMsgs.push({role:"assistant", content: combined.trim()});
     } else {
       apiMsgs.push({role:m.role,content:m.text||""});
     }
@@ -891,7 +911,7 @@ async function runGeneration(c){
     }
   }, 250);
 
-  const MAX_STEPS = isAgent ? 80 : 1;
+  const MAX_STEPS = !isAgent ? 1 : (maxAgentSteps === 0 ? 10000 : maxAgentSteps);
   let hitStepLimit = false;
   try{
     for(let step=0; step<MAX_STEPS; step++){
@@ -1011,10 +1031,10 @@ async function runGeneration(c){
       }
       aiMsg.status = `Thinking (step ${step+2})...`;
       schedulePatch();
-      if(step === MAX_STEPS - 1) hitStepLimit = true;
+      if(maxAgentSteps > 0 && step === MAX_STEPS - 1) hitStepLimit = true;
     }
     if(hitStepLimit){
-      aiMsg.text += `\n\n*(Reached ${MAX_STEPS}-step safety limit — send **Continue** to keep going!)*`;
+      aiMsg.text += `\n\n*(Reached ${MAX_STEPS}-step safety limit — send **Continue** or switch Steps to **∞** in the Workspace bar to keep going!)*`;
     }
 
     if(tFirst){
@@ -1084,6 +1104,7 @@ async function loadTools(){
   try{const r=await apiFetch("/api/tools");if(r.ok){const d=await r.json();agentTools=d.tools||[]}}catch(_){}
 }
 document.getElementById("wsInput").value = workspaceDir;
+renderStepBtn();
 setMode(appMode);
 renderPresets();loadModels();loadTools();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
 </script>
