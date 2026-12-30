@@ -146,7 +146,12 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .empty h2{color:#fff;font-size:20px;font-weight:700}
 .empty p{font-size:13.5px;line-height:1.6}
 .mu{align-self:flex-end;background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 15px;border-radius:14px 14px 4px 14px;max-width:76%;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
-.mu img{max-width:260px;border-radius:8px;margin-top:8px;display:block}
+.mu img{max-width:260px;border-radius:8px;margin-top:8px;display:block;cursor:zoom-in;border:1px solid var(--border2);transition:border-color .15s}
+.mu img:hover{border-color:var(--accent)}
+.lightbox{position:fixed;inset:0;background:rgba(7,9,14,.88);backdrop-filter:blur(6px);display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:200;padding:24px}
+.lightbox.open{display:flex}
+.lightbox img{max-width:92vw;max-height:78vh;border-radius:10px;border:1px solid var(--border2);box-shadow:0 20px 60px rgba(0,0,0,.65)}
+.lb-bar{display:flex;gap:10px;align-items:center}
 .ma{background:var(--card);border:1px solid #1f2638;border-radius:14px;padding:16px 20px;display:flex;flex-direction:column;gap:10px;max-width:94%;width:100%}
 .ameta{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);user-select:none;-webkit-user-select:none}
 .ameta-r{display:flex;align-items:center;gap:8px}
@@ -326,6 +331,14 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <button class="fbtn" onclick="freeVram()">Free VRAM</button>
   </div>
 </div>
+<div class="lightbox" id="lightbox" onclick="if(event.target===this)closeLightbox()">
+  <img id="lbImg" alt="Preview">
+  <div class="lb-bar">
+    <button class="pill-btn" onclick="lbCopyImage()">📋 Copy Image</button>
+    <button class="pill-btn" onclick="lbSaveImage()">💾 Save PNG</button>
+    <button class="pill-btn" onclick="closeLightbox()">✕ Close (Esc)</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -352,6 +365,39 @@ function apiFetch(url, opts = {}) {
   return fetch(url, Object.assign({}, opts, {headers}));
 }
 
+let lbSrc = "";
+function openLightbox(src){
+  lbSrc = src;
+  document.getElementById("lbImg").src = src;
+  document.getElementById("lightbox").classList.add("open");
+}
+function closeLightbox(){
+  document.getElementById("lightbox").classList.remove("open");
+  lbSrc = "";
+}
+async function lbCopyImage(){
+  if(!lbSrc) return;
+  if(window.webkit?.messageHandlers?.kraterImage){
+    window.webkit.messageHandlers.kraterImage.postMessage(JSON.stringify({action:"copy", dataUrl:lbSrc}));
+    toast("Image copied to clipboard!");
+    return;
+  }
+  try{
+    const blob = await (await fetch(lbSrc)).blob();
+    await navigator.clipboard.write([new ClipboardItem({[blob.type]: blob})]);
+    toast("Image copied to clipboard!");
+  }catch(_){toast("Copy not supported in this browser")}
+}
+function lbSaveImage(){
+  if(!lbSrc) return;
+  if(window.webkit?.messageHandlers?.kraterImage){
+    window.webkit.messageHandlers.kraterImage.postMessage(JSON.stringify({action:"save", dataUrl:lbSrc}));
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = lbSrc; a.download = "krater-image.png"; a.click();
+}
+document.addEventListener("keydown", e => { if(e.key === "Escape") closeLightbox(); });
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400)}
 function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
 function presetTag(m){
@@ -588,7 +634,12 @@ function renderMsgs(){
   c.messages.forEach((m, idx)=>{
     if(m.role==="user"){
       const d=document.createElement("div");d.className="mu";d.textContent=m.text;
-      (m.images||[]).forEach(src=>{const im=document.createElement("img");im.src=src;d.appendChild(im)});
+      (m.images||[]).forEach(src=>{
+        const im=document.createElement("img");im.src=src;im.title="Click to inspect, copy, or save";
+        im.onclick=()=>openLightbox(src);
+        im.oncontextmenu=(e)=>{e.preventDefault();openLightbox(src)};
+        d.appendChild(im);
+      });
       el.appendChild(d);
     } else {
       el.appendChild(buildAiCard(m, idx));

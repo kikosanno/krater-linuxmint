@@ -7,9 +7,10 @@ from pathlib import Path
 
 import gi
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, Gtk, WebKit2
+from gi.repository import Gdk, GdkPixbuf, Gtk, WebKit2
 
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
 URL = f"http://127.0.0.1:{PORT}"
@@ -100,7 +101,10 @@ class KraterWindow(Gtk.Window):
             base_cache_directory=str(CACHE_DIR),
         )
         ctx = WebKit2.WebContext.new_with_website_data_manager(dm)
-        web = WebKit2.WebView.new_with_context(ctx)
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("kraterImage")
+        ucm.connect("script-message-received::kraterImage", self._on_image_action)
+        web = WebKit2.WebView(web_context=ctx, user_content_manager=ucm)
 
         ws = web.get_settings()
         ws.set_enable_developer_extras(False)
@@ -148,6 +152,41 @@ class KraterWindow(Gtk.Window):
                         )
                         return True
         return False
+
+    def _on_image_action(self, _ucm, js_result):
+        try:
+            payload = json.loads(js_result.get_js_value().to_string())
+            action = payload.get("action")
+            data_url = payload.get("dataUrl", "")
+            if "," not in data_url:
+                return
+            raw = base64.b64decode(data_url.split(",", 1)[1])
+            if action == "copy":
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(raw)
+                loader.close()
+                pixbuf = loader.get_pixbuf()
+                if pixbuf is not None:
+                    cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                    cb.set_image(pixbuf)
+                    cb.store()
+            elif action == "save":
+                dlg = Gtk.FileChooserDialog(
+                    title="Save Image",
+                    parent=self,
+                    action=Gtk.FileChooserAction.SAVE,
+                )
+                dlg.add_buttons(
+                    Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                    Gtk.STOCK_SAVE, Gtk.ResponseType.OK,
+                )
+                dlg.set_do_overwrite_confirmation(True)
+                dlg.set_current_name("krater-image.png")
+                if dlg.run() == Gtk.ResponseType.OK:
+                    Path(dlg.get_filename()).write_bytes(raw)
+                dlg.destroy()
+        except Exception:
+            pass
 
 
 def main():
