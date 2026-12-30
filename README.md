@@ -15,7 +15,7 @@ All core RDNA 3 (`gfx1100`) HIP/WMMA kernel optimizations, drafter merges, and e
 
 - **Zero-root Linux setup & build pipeline (`krater/*.sh`):** Installs AMD's official Linux x86_64 ROCm 7.10.0 `gfx110X-dgpu` wheels self-contained inside `.rocm`, sets RPATHs automatically, and builds natively with `-march=native` without touching system packages.
 - **Linux ROCm hardware tuning (`krater/apply_system_tuning.sh`):** Optional one-command boot-time helper that switches the RX 7900 XTX to the `COMPUTE` power profile, sets the CPU governor to `performance`, and applies a safe 16 GiB `memlock` cap for pinned conversation caches.
-- **Optional standalone desktop app — [Krater Studio](krater/studio/README.md):** Lightweight, zero-dependency dark-titlebar Linux desktop chatbox (`Obsidian Cockpit`) with streaming token speed & TTFT telemetry, thinking toggle, image paste/upload, 1-click VRAM unload, `systemd --user` auto-start services, and optional [OpenCode](https://opencode.ai) local coding agent integration.
+- **Optional standalone desktop app — [Krater Studio](krater/studio/README.md):** Lightweight, zero-dependency dark-titlebar Linux desktop chatbox & Native Local Coding Agent (`Obsidian Cockpit`) with disk-backed conversation & image history, colorized inline `+`/`-` file-edit diffs, streaming token speed & TTFT telemetry, GPU power/clock/VRAM HUD, live benchmark runner & leaderboard, 1-click VRAM unload, `systemd --user` auto-start services, and optional [OpenCode](https://opencode.ai) integration.
 
 ---
 
@@ -103,7 +103,7 @@ bash krater/stop.sh
 **Krater Studio** is completely optional. Core Krater works standalone via `bash krater/start.sh` and its built-in web UI at `http://127.0.0.1:8085` or any OpenAI/Anthropic API client.
 
 <p align="center">
-  <img src="krater/studio/preview-v3.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
+  <img src="krater/studio/preview-v4.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
 </p>
 
 If you want a native dark-titlebar Linux desktop program (`Obsidian Cockpit`) with auto-starting `systemd --user` background services, live RX 7900 XTX VRAM/temperature status bar, 1-click **Free VRAM** button (great before gaming), and optional **OpenCode** local coding agent integration:

@@ -1,57 +1,147 @@
 #!/usr/bin/env python3
 """Krater Studio (Obsidian Cockpit) — Optional standalone local desktop chatbox,
-OpenCode Coding Agent hub, and live AMD GPU hardware status bar for Krater on Linux.
+Native Local Coding Agent, OpenCode hub, and live AMD GPU hardware status bar for Krater on Linux.
 Serves strictly on 127.0.0.1:8090 with per-boot CSRF token protection and zero external dependencies.
 """
 import glob
 import http.client
 import json
 import os
+import re
 import secrets
 import subprocess
+import sys
+import tempfile
+import threading
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import sys
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from agent_tools import TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool
+
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
 KRATER_HOST = "127.0.0.1"
 KRATER_PORT = int(os.environ.get("KRATER_PORT", "8085"))
-OPENCODE_ENV = Path.home() / ".config/krater/opencode.env"
+KRATER_CFG_DIR = Path.home() / ".config/krater"
+OPENCODE_ENV = KRATER_CFG_DIR / "opencode.env"
+CHATS_FILE = KRATER_CFG_DIR / "chats.json"
+CHATS_LOCK = threading.Lock()
 CSRF_TOKEN = secrets.token_urlsafe(24)
-MAX_CHAT_BODY_BYTES = 32 * 1024 * 1024  # 32 MiB cap for multimodal base64 image requests
+MAX_CHAT_BODY_BYTES = 48 * 1024 * 1024  # 48 MiB cap for multimodal base64 image requests & disk chat sync
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+
+def load_saved_chats() -> list:
+    with CHATS_LOCK:
+        if not CHATS_FILE.exists():
+            return []
+        try:
+            data = json.loads(CHATS_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+
+def save_chats_to_disk(chats: list) -> None:
+    if not isinstance(chats, list):
+        raise ValueError("chats must be a list")
+    with CHATS_LOCK:
+        KRATER_CFG_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(KRATER_CFG_DIR, 0o700)
+        except OSError:
+            pass
+        fd, tmp_path = tempfile.mkstemp(dir=str(KRATER_CFG_DIR), prefix=".chats-", suffix=".tmp")
+        try:
+            os.chmod(tmp_path, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(chats[:60], f, ensure_ascii=False)
+            os.replace(tmp_path, CHATS_FILE)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
 
 def read_gpu_stats():
     vram_used = vram_total = 0
     temp_c = None
+    junction_c = None
+    power_w = None
+    sclk_mhz = None
+    gpu_busy = None
     profile = "unknown"
+
+    best_dev = None
+    best_total = 0
     for used_p in sorted(glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")):
         dev = Path(used_p).parent
         try:
             total = int((dev / "mem_info_vram_total").read_text().strip())
-            if total > 16 * 1024**3:
-                vram_used = int(Path(used_p).read_text().strip())
-                vram_total = total
-                for tp in sorted(glob.glob(str(dev / "hwmon/hwmon*/temp1_input"))):
-                    temp_c = round(int(Path(tp).read_text().strip()) / 1000.0, 1)
-                    break
-                prof_file = dev / "pp_power_profile_mode"
-                if prof_file.exists():
-                    for line in prof_file.read_text().splitlines():
-                        if "*" in line:
-                            profile = line.split(":")[0].strip().split()[-1].rstrip("*")
-                            break
-                break
+            if total > best_total and total > 2 * 1024**3:
+                best_total = total
+                best_dev = dev
         except OSError:
             continue
+
+    if best_dev is not None:
+        try:
+            vram_total = best_total
+            vram_used = int((best_dev / "mem_info_vram_used").read_text().strip())
+        except OSError:
+            pass
+        busy_f = best_dev / "gpu_busy_percent"
+        if busy_f.exists():
+            try:
+                gpu_busy = int(busy_f.read_text().strip())
+            except (OSError, ValueError):
+                pass
+        for hw in sorted(glob.glob(str(best_dev / "hwmon/hwmon*"))):
+            hwp = Path(hw)
+            t1 = hwp / "temp1_input"
+            if t1.exists():
+                try:
+                    temp_c = round(int(t1.read_text().strip()) / 1000.0, 1)
+                except (OSError, ValueError):
+                    pass
+            t2 = hwp / "temp2_input"
+            if t2.exists():
+                try:
+                    junction_c = round(int(t2.read_text().strip()) / 1000.0, 1)
+                except (OSError, ValueError):
+                    pass
+            for pf_name in ("power1_average", "power1_input"):
+                pf = hwp / pf_name
+                if pf.exists():
+                    try:
+                        power_w = round(int(pf.read_text().strip()) / 1_000_000.0, 0)
+                        break
+                    except (OSError, ValueError):
+                        pass
+            f1 = hwp / "freq1_input"
+            if f1.exists():
+                try:
+                    sclk_mhz = round(int(f1.read_text().strip()) / 1_000_000.0)
+                except (OSError, ValueError):
+                    pass
+            break
+        prof_file = best_dev / "pp_power_profile_mode"
+        if prof_file.exists():
+            try:
+                for line in prof_file.read_text().splitlines():
+                    if "*" in line:
+                        profile = line.split(":")[0].strip().split()[-1].rstrip("*")
+                        break
+            except OSError:
+                pass
+
     gov = "unknown"
     try:
         gov = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
@@ -61,6 +151,10 @@ def read_gpu_stats():
         "vram_used_gib": round(vram_used / (1024**3), 2),
         "vram_total_gib": round(vram_total / (1024**3), 2),
         "temp_c": temp_c,
+        "junction_c": junction_c,
+        "power_w": int(power_w) if power_w is not None else None,
+        "sclk_mhz": sclk_mhz,
+        "gpu_busy_pct": gpu_busy,
         "gpu_profile": profile,
         "cpu_governor": gov,
     }
@@ -114,17 +208,23 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .rail-bot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}
 
 /* Session Sidebar */
-.side{width:238px;background:var(--side);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:10px;flex-shrink:0}
+.side{width:242px;background:var(--side);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:9px;flex-shrink:0}
 .side.collapsed{display:none}
-.newb{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:9px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
+.newb{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:9px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}
 .newb:hover{filter:brightness(1.1)}
-.sec{font-size:10.5px;color:var(--dim);font-weight:700;letter-spacing:.7px;text-transform:uppercase;margin-top:4px}
+.ssearch{background:#131722;border:1px solid #222a3c;color:var(--text);padding:6px 9px;border-radius:7px;font-size:12px;outline:none;width:100%;user-select:text;-webkit-user-select:text}
+.ssearch:focus{border-color:var(--accent)}
+.sec{font-size:10.5px;color:var(--dim);font-weight:700;letter-spacing:.7px;text-transform:uppercase;margin-top:2px;display:flex;justify-content:space-between;align-items:center}
 .hist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:3px}
-.si{padding:8px 10px;border-radius:8px;font-size:12.5px;color:var(--muted);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:6px;border-left:3px solid transparent}
+.si{padding:7px 9px;border-radius:8px;font-size:12.5px;color:var(--muted);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:5px;border-left:3px solid transparent}
 .si:hover{background:#141926;color:var(--text)}
 .si.on{background:#171d2b;color:#fff;border-left-color:var(--accent)}
-.sdel{opacity:.45;border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
-.sdel:hover{opacity:1;color:var(--err)}
+.sacts{display:flex;align-items:center;gap:2px;opacity:0;transition:opacity .12s;flex-shrink:0}
+.si:hover .sacts,.si.on .sacts{opacity:1}
+.sbtn{opacity:.65;border:none;background:none;color:var(--muted);cursor:pointer;font-size:12.5px;line-height:1;padding:2px 4px;border-radius:4px}
+.sbtn:hover{opacity:1;background:#222a3d;color:#fff}
+.sbtn.del:hover{color:var(--err)}
+.sren-in{background:#0d111a;border:1px solid var(--accent);color:#fff;font-size:12px;padding:2px 6px;border-radius:5px;width:100%;outline:none;user-select:text;-webkit-user-select:text}
 .preset-box{border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px}
 .plist{display:flex;flex-direction:column;gap:4px}
 .pitem{background:#131722;border:1px solid #232a3b;color:#94a3b8;padding:7px 9px;border-radius:7px;font-size:12px;text-align:left;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
@@ -136,7 +236,8 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .subbar{height:42px;background:var(--bar);border-bottom:1px solid var(--border);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;flex-shrink:0;white-space:nowrap;overflow:hidden}
 .sub-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
-.sub-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.sub-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
+.ctx-badge{font-size:11px;color:var(--dim);background:#141824;border:1px solid var(--border);padding:2px 7px;border-radius:999px;font-family:'JetBrains Mono',monospace}
 .pill-btn{background:#161b29;border:1px solid var(--border2);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .pill-btn:hover{border-color:var(--accent);color:#fff}
 .pill-btn.on{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
@@ -145,8 +246,13 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .seg button.on{background:var(--accent);color:#fff}
 .wsbar{background:#0c0f17;border-bottom:1px solid var(--border);padding:6px 16px;display:flex;align-items:center;gap:8px;font-size:12px;flex-shrink:0}
 .wsbar.hidden{display:none}
+.cfgbar{background:#0d1019;border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:8px;font-size:12px;flex-shrink:0}
+.cfgbar.hidden{display:none}
+.cfg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .ws-in{flex:1;background:#131722;border:1px solid var(--border2);color:#e5e7eb;padding:5px 10px;border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;user-select:text;-webkit-user-select:text}
 .ws-in:focus{border-color:var(--accent)}
+
+/* Agent Tool Timeline & Colorized Diffs */
 .tools-slot{display:flex;flex-direction:column;gap:4px}
 details.tgroup{background:transparent;border:none;padding:0;font-size:12.5px;color:var(--muted)}
 details.tgroup > summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:7px;color:#94a3b8;font-weight:600;padding:3px 2px;user-select:none;-webkit-user-select:none;transition:color .12s}
@@ -160,7 +266,10 @@ details.tpill summary{cursor:pointer;font-weight:500;color:#94a3b8;list-style:no
 details.tpill summary:hover{background:#151a27;color:#e2e8f0}
 details.tpill summary::-webkit-details-marker{display:none}
 details.tpill.err summary{color:#fca5a5}
-details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;border:1px solid #1e2536;border-radius:7px;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:240px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
+details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;border:1px solid #1e2536;border-radius:7px;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:260px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
+.d-add{color:#34d399;background:rgba(52,211,153,.09);display:inline-block;width:100%}
+.d-del{color:#fca5a5;background:rgba(248,113,113,.09);display:inline-block;width:100%}
+.d-hunk{color:#818cf8;font-weight:600}
 .scroll-btn{position:absolute;right:24px;bottom:108px;width:34px;height:34px;border-radius:50%;background:#181e2c;border:1px solid #2e3852;color:#e2e8f0;font-size:15px;cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:20}
 .scroll-btn:hover{border-color:var(--accent);color:#fff}
 .scroll-btn.show{display:flex}
@@ -170,12 +279,18 @@ details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;borde
 
 /* Chat Stream — selectable text ONLY inside chatbox */
 .messages{flex:1;overflow-y:auto;padding:24px min(7%,64px);display:flex;flex-direction:column;gap:18px;user-select:text;-webkit-user-select:text;outline:none}
-.empty{margin:auto;text-align:center;max-width:480px;display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--muted);user-select:none;-webkit-user-select:none}
+.empty{margin:auto;text-align:center;max-width:540px;display:flex;flex-direction:column;align-items:center;gap:14px;color:var(--muted);user-select:none;-webkit-user-select:none}
 .empty h2{color:#fff;font-size:20px;font-weight:700}
 .empty p{font-size:13.5px;line-height:1.6}
-.mu{align-self:flex-end;background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 15px;border-radius:14px 14px 4px 14px;max-width:76%;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.qchips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:4px}
+.qchip{background:#131722;border:1px solid var(--border2);color:#cbd5e1;padding:6px 12px;border-radius:999px;font-size:12px;cursor:pointer;transition:all .14s}
+.qchip:hover{border-color:var(--accent);color:#fff;background:rgba(99,102,241,.14)}
+.uwrap{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:76%}
+.mu{background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 15px;border-radius:14px 14px 4px 14px;width:100%;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
 .mu img{max-width:260px;border-radius:8px;margin-top:8px;display:block;cursor:zoom-in;border:1px solid var(--border2);transition:border-color .15s}
 .mu img:hover{border-color:var(--accent)}
+.uacts{display:flex;gap:4px;opacity:0;transition:opacity .14s;user-select:none;-webkit-user-select:none}
+.uwrap:hover .uacts{opacity:1}
 .lightbox{position:fixed;inset:0;background:rgba(7,9,14,.88);backdrop-filter:blur(6px);display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:200;padding:24px}
 .lightbox.open{display:flex}
 .lightbox img{max-width:92vw;max-height:78vh;border-radius:10px;border:1px solid var(--border2);box-shadow:0 20px 60px rgba(0,0,0,.65)}
@@ -184,8 +299,6 @@ details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;borde
 .ameta{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);user-select:none;-webkit-user-select:none}
 .ameta-r{display:flex;align-items:center;gap:8px}
 .speed{color:var(--ok);font-weight:600}
-.copy-msg{opacity:0;transition:opacity .15s}
-.ma:hover .copy-msg{opacity:1}
 .mactions{display:flex;align-items:center;gap:6px;margin-top:4px;padding-top:8px;border-top:1px solid #1a2030;user-select:none;-webkit-user-select:none}
 .act-btn{background:transparent;border:1px solid transparent;color:var(--dim);padding:3px 8px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:all .12s}
 .act-btn:hover{background:#181f2e;border-color:var(--border2);color:var(--text)}
@@ -237,8 +350,8 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .send:disabled{opacity:.5;cursor:default}
 
 /* Agent & Hardware Cards */
-.center-card{margin:auto;width:min(560px,92%);background:var(--card);border:1px solid var(--border2);border-radius:14px;padding:26px;display:flex;flex-direction:column;gap:14px}
-.center-card h2{font-size:18px;font-weight:700}
+.center-card{margin:auto;width:min(560px,92%);background:var(--card);border:1px solid var(--border2);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px}
+.center-card h2{font-size:17.5px;font-weight:700}
 .center-card p{font-size:13.5px;color:var(--muted);line-height:1.6}
 .stat-row{display:flex;justify-content:space-between;font-size:13px;padding:8px 0;border-bottom:1px solid var(--border)}
 .vbar{height:8px;background:#1a2030;border-radius:5px;overflow:hidden}
@@ -260,17 +373,18 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 <div class="wrap">
   <div class="rail">
     <img class="rlogo" src="/icon.svg" alt="Krater" title="Krater Studio" onclick="switchView('chat')">
-    <button class="ri on" id="navChat" title="Chatbox" onclick="switchView('chat')">💬</button>
-    <button class="ri" id="navAgent" title="Coding Agent (OpenCode)" onclick="switchView('agent')">⚡</button>
-    <button class="ri" id="navHw" title="Hardware & Services" onclick="switchView('hw')">📊</button>
+    <button class="ri on" id="navChat" title="Chatbox & Local Agent" onclick="switchView('chat')">💬</button>
+    <button class="ri" id="navAgent" title="External OpenCode Hub" onclick="switchView('agent')">⚡</button>
+    <button class="ri" id="navHw" title="Hardware, Benchmarks & Local Tools" onclick="switchView('hw')">📊</button>
     <div class="rail-bot">
-      <button class="ri" title="Toggle Sidebar" onclick="toggleSide()">◧</button>
+      <button class="ri" title="Toggle Sidebar (Ctrl+B)" onclick="toggleSide()">◧</button>
     </div>
   </div>
 
   <div class="side" id="side">
-    <button class="newb" onclick="newChat()">+ New Session</button>
-    <div class="sec">Conversations</div>
+    <button class="newb" onclick="newChat()" title="Start a new session (Ctrl+N)">+ New Session</button>
+    <input class="ssearch" id="histSearch" placeholder="Filter conversations..." oninput="renderHist()">
+    <div class="sec"><span>Conversations</span><span id="histCount" style="color:#475569"></span></div>
     <div class="hist" id="hist"></div>
     <div class="preset-box">
       <div class="sec" style="margin-top:0">Model Preset</div>
@@ -284,16 +398,39 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
         <b id="subTitle" style="color:var(--text)">Chatbox</b>
         <span style="color:var(--dim)">·</span>
         <span id="subModel" style="color:#a5b4fc;font-weight:600">qwen4-128k</span>
+        <span class="ctx-badge" id="ctxBadge" title="Estimated active session context size">~0 tok</span>
       </div>
       <div class="sub-right">
-        <div class="seg" title="Switch between Chat and Native Local Coding Agent">
+        <div class="seg" title="Switch between Chat and Native Local Coding Agent (Ctrl+Shift+A)">
           <button id="modeChat" class="on" onclick="setMode('chat')">Chat</button>
           <button id="modeAgent" onclick="setMode('agent')">⚡ Agent</button>
         </div>
         <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()" title="Thinking: On — Step-by-step reasoning before answering (best for debugging, planning & complex code; ~280–310 tok/s)&#10;Thinking: Off — Direct instant replies with no reasoning delay (best for quick Q&amp;A, edits, JSON &amp; vision; ~420–740 tok/s)">Thinking: On</button>
+        <button class="pill-btn" id="cfgBtn" onclick="toggleCfg()" title="System Prompt &amp; Sampling Parameters">⚙ Params</button>
+        <button class="pill-btn" onclick="exportChatMd()" title="Export active conversation as Markdown (.md)">⤓ .md</button>
         <button class="pill-btn" onclick="openAgentWindow()" title="Optional external OpenCode window">OpenCode ↗</button>
       </div>
     </div>
+
+    <!-- Generation Parameters Drawer (Custom System Prompt & Temperature) -->
+    <div class="cfgbar hidden" id="cfgBar">
+      <div class="cfg-row">
+        <span style="color:#a5b4fc;font-weight:600">Sampling Temperature:</span>
+        <div class="seg" id="tempSeg">
+          <button onclick="setTemp('auto')" id="t_auto">Model Default</button>
+          <button onclick="setTemp('0.2')" id="t_02">0.2 Precise</button>
+          <button onclick="setTemp('0.6')" id="t_06">0.6 Balanced</button>
+          <button onclick="setTemp('0.9')" id="t_09">0.9 Creative</button>
+        </div>
+        <span style="color:var(--dim);font-size:11.5px;margin-left:auto">Saved locally on disk · Shortcuts: <code>Ctrl+N</code> New · <code>Ctrl+B</code> Sidebar · <code>Esc</code> Stop</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">System Prompt:</span>
+        <input class="ws-in" id="sysPromptInput" placeholder="Optional custom system instructions (e.g. 'Reply concisely in C++20 / Python 3.12 without filler')" oninput="saveSysPrompt(this.value)">
+        <button class="pill-btn" onclick="saveSysPrompt('');document.getElementById('sysPromptInput').value='';toast('Cleared custom system prompt')">Clear</button>
+      </div>
+    </div>
+
     <div class="wsbar hidden" id="wsBar">
       <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
       <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
@@ -325,12 +462,13 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <!-- Coding Agent View -->
     <div class="pane hidden" id="paneAgent">
       <div class="center-card">
-        <h2>OpenCode Local Coding Agent</h2>
-        <p>Launch your autonomous local coding agent (multi-file edits, inline diffs, shell commands, Plan &amp; Build modes) powered locally by your Krater server.</p>
-        <div class="stat-row"><span>Agent Server (127.0.0.1:4096)</span><b id="agentSt" style="color:var(--ok)">● Online</b></div>
+        <h2>OpenCode External Coding Agent</h2>
+        <p>Krater Studio includes a built-in <b>⚡ Agent</b> mode right in the Chatbox tab. If you also installed OpenCode (<code>--with-opencode</code>), you can launch its dedicated multi-pane IDE window here.</p>
+        <div class="stat-row"><span>OpenCode Server (127.0.0.1:4096)</span><b id="agentSt" style="color:var(--ok)">● Online</b></div>
         <div class="stat-row"><span>Login Username (first time only)</span><b>opencode</b></div>
-        <div style="display:flex;gap:10px;margin-top:6px">
-          <button class="send" style="padding:10px 18px" onclick="openAgentWindow()">Launch OpenCode App Window ↗</button>
+        <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
+          <button class="send" style="padding:10px 18px" onclick="switchView('chat');setMode('agent')">Use Built-In ⚡ Agent</button>
+          <button class="pill-btn" style="padding:10px 14px" onclick="openAgentWindow()">Launch OpenCode Window ↗</button>
           <button class="pill-btn" style="padding:10px 14px" onclick="copyPw()">Copy Login Password</button>
         </div>
       </div>
@@ -345,7 +483,8 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <div style="display:flex;justify-content:space-between;font-size:13px"><span>VRAM Usage</span><b id="hwVram">--</b></div>
             <div class="vbar"><div class="vfill" id="hwFill"></div></div>
           </div>
-          <div class="stat-row"><span>GPU Temp / Power Profile</span><b id="hwGpu">--</b></div>
+          <div class="stat-row"><span>GPU Temp / Hotspot / Power</span><b id="hwGpu">--</b></div>
+          <div class="stat-row"><span>GPU Clock / Load / Profile</span><b id="hwClk">--</b></div>
           <div class="stat-row"><span>CPU Scaling Governor</span><b id="hwCpu">--</b></div>
           <div class="stat-row"><span>Krater Engine (port 8085)</span><b id="hwKrater">--</b></div>
           <div class="stat-row"><span>OpenCode Server (port 4096)</span><b id="hwOc">--</b></div>
@@ -358,14 +497,15 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 
         <div class="center-card" style="margin:0;width:100%">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-            <h2>In-App Benchmark &amp; Leaderboard</h2>
+            <h2>In-App Live Benchmark &amp; Leaderboard</h2>
             <div style="display:flex;gap:8px;align-items:center">
               <button class="send" id="benchBtn" style="padding:7px 14px" onclick="runBenchmark('quick')">▶ Quick Bench</button>
               <button class="pill-btn" id="benchFullBtn" style="padding:7px 12px" onclick="runBenchmark('full')">Full 25K Bench</button>
+              <button class="pill-btn" style="padding:7px 10px" onclick="clearBenchBoard()" title="Clear saved benchmark rows">Clear</button>
             </div>
           </div>
-          <p style="font-size:12.5px">Benchmarks your active preset (<b id="benchModel">qwen4-128k</b>) live and records results locally so you can compare presets and tuning.</p>
-          <pre id="benchOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:180px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
+          <p style="font-size:12.5px">Streams live task speeds from your active preset (<b id="benchModel">qwen4-128k</b>) and records results to your local leaderboard.</p>
+          <pre id="benchOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:210px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
           <div id="benchBoard"></div>
         </div>
 
@@ -389,6 +529,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <span><span class="dot" id="fDot"></span><span id="fState">Online</span></span>
     <span>VRAM: <b id="fVram" style="color:var(--text)">--</b></span>
     <span><b id="fTemp" style="color:var(--text)">--</b></span>
+    <span id="fPower" style="color:var(--muted)">--</span>
     <span style="color:var(--ok);font-weight:600" id="fProf">--</span>
   </div>
   <div class="fgrp">
@@ -410,21 +551,30 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 <script>
 let CSRF = "__CSRF_TOKEN__";
 const storeKey = "krater_studio_chats_v1";
-let chats = JSON.parse(localStorage.getItem(storeKey) || "[]");
-// Clean up any interrupted streaming state left over from a previous window close
-chats.forEach(c => (c.messages || []).forEach(m => {
-  if (m.live) {
-    m.live = false;
-    m.status = "";
-    if (!m.text && !m.thinking) m.meta = "Interrupted — click Retry";
-  }
-}));
+let chats = [];
+try { chats = JSON.parse(localStorage.getItem(storeKey) || "[]"); } catch(_) { chats = []; }
+function sanitizeLoadedChats(list){
+  (list || []).forEach(c => (c.messages || []).forEach(m => {
+    if (m.live) {
+      m.live = false;
+      m.status = "";
+      if (!m.text && !m.thinking) m.meta = "Interrupted — click Retry";
+    }
+  }));
+  return list || [];
+}
+sanitizeLoadedChats(chats);
+
+let curView = "chat";
 let curId = chats[0]?.id || null;
 let curModel = localStorage.getItem("krater_model") || "qwen4-128k";
 let appMode = localStorage.getItem("krater_mode") || "chat";
 let workspaceDir = localStorage.getItem("krater_workspace") || "";
 let maxAgentSteps = parseInt(localStorage.getItem("krater_max_steps") ?? "250", 10);
 if (Number.isNaN(maxAgentSteps)) maxAgentSteps = 250;
+let thinkingOn = (localStorage.getItem("krater_thinking") ?? "1") !== "0";
+let customSysPrompt = localStorage.getItem("krater_sys_prompt") || "";
+let samplingTemp = localStorage.getItem("krater_temp") || "auto";
 let searxEnabled = localStorage.getItem("krater_searx_on") === "1";
 let searxUrl = localStorage.getItem("krater_searx_url") || "http://127.0.0.1:8888";
 let benchHistory = JSON.parse(localStorage.getItem("krater_bench_history_v1") || "[]");
@@ -433,7 +583,8 @@ let webSearchTool = null;
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
 let abortCtrl = null;
-let thinkingOn = true;
+let renamingId = null;
+let diskSyncTimer = null;
 
 async function refreshCsrfToken() {
   try {
@@ -491,12 +642,36 @@ function lbSaveImage(){
   const a = document.createElement("a");
   a.href = lbSrc; a.download = "krater-image.png"; a.click();
 }
-document.addEventListener("keydown", e => { if(e.key === "Escape") closeLightbox(); });
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400)}
+window.toast = toast;
 function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
+function toggleCfg(){
+  const bar = document.getElementById("cfgBar");
+  const btn = document.getElementById("cfgBtn");
+  const hidden = bar.classList.toggle("hidden");
+  btn.classList.toggle("on", !hidden || !!customSysPrompt || samplingTemp !== "auto");
+}
+function saveSysPrompt(v){
+  customSysPrompt = v;
+  localStorage.setItem("krater_sys_prompt", v);
+  document.getElementById("cfgBtn").classList.toggle("on", !document.getElementById("cfgBar").classList.contains("hidden") || !!customSysPrompt || samplingTemp !== "auto");
+  updateCtxBadge();
+}
+function setTemp(val){
+  samplingTemp = val;
+  localStorage.setItem("krater_temp", val);
+  ["auto","0.2","0.6","0.9"].forEach(k => {
+    const id = "t_" + k.replace(".","");
+    const el = document.getElementById(id);
+    if(el) el.classList.toggle("on", k === val);
+  });
+  document.getElementById("cfgBtn").classList.toggle("on", !document.getElementById("cfgBar").classList.contains("hidden") || !!customSysPrompt || samplingTemp !== "auto");
+}
+
 function presetTag(m){
   if(m.includes("256k")) return ['256K','#a5b4fc'];
   if(m.includes("busy")) return ['Low VRAM','#94a3b8'];
+  if(m.includes("uncensored")) return ['Uncensored','#f59e0b'];
   return ['Fastest','#34d399'];
 }
 function renderPresets(){
@@ -508,31 +683,47 @@ function renderPresets(){
     b.className="pitem"+(m===curModel?" on":"");
     b.onclick=()=>selectModel(m);
     const s1=document.createElement("span");s1.textContent=m;
+    s1.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:6px";
     const s2=document.createElement("span");s2.className="ptag";s2.style.color=col;s2.textContent=tag;
     b.appendChild(s1);b.appendChild(s2);el.appendChild(b);
   });
   document.getElementById("subModel").textContent=curModel;
+  const bm=document.getElementById("benchModel");if(bm) bm.textContent=curModel;
+  updateCtxBadge();
 }
 function selectModel(m){
   curModel=m;localStorage.setItem("krater_model",m);renderPresets();
-  const bm=document.getElementById("benchModel");if(bm) bm.textContent=m;
 }
-function toggleThink(){
-  thinkingOn=!thinkingOn;
+function syncThinkBtn(){
   const b=document.getElementById("thinkBtn");
   b.textContent=thinkingOn?"Thinking: On":"Thinking: Off";
   b.classList.toggle("on",thinkingOn);
+}
+function toggleThink(){
+  thinkingOn=!thinkingOn;
+  localStorage.setItem("krater_thinking", thinkingOn ? "1" : "0");
+  syncThinkBtn();
+}
+function updateHeaderAndBars(){
+  if(curView === "chat"){
+    document.getElementById("subTitle").textContent = appMode === "agent" ? "Local Coding Agent" : "Chatbox";
+    document.getElementById("wsBar").classList.toggle("hidden", appMode !== "agent");
+  } else {
+    document.getElementById("subTitle").textContent = curView === "agent" ? "OpenCode Hub" : "Hardware & Benchmarks";
+    document.getElementById("wsBar").classList.add("hidden");
+  }
 }
 function setMode(m){
   appMode = m;
   localStorage.setItem("krater_mode", m);
   document.getElementById("modeChat").classList.toggle("on", m==="chat");
   document.getElementById("modeAgent").classList.toggle("on", m==="agent");
-  document.getElementById("wsBar").classList.toggle("hidden", m!=="agent");
-  document.getElementById("subTitle").textContent = m==="agent" ? "Local Coding Agent" : "Chatbox";
   promptEl.placeholder = m==="agent"
     ? "Give the local agent a coding task in your workspace... (reads/edits files & runs build/tests)"
     : "Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)";
+  if(curView !== "chat") switchView("chat");
+  else updateHeaderAndBars();
+  renderMsgs();
 }
 function saveWorkspace(v){workspaceDir = v.trim(); localStorage.setItem("krater_workspace", workspaceDir);}
 function renderStepBtn(){
@@ -562,16 +753,43 @@ window.kraterSetWorkspace = function(folder){
   toast("Workspace set: " + folder);
 };
 function switchView(v){
+  curView = v;
   ["chat","agent","hw"].forEach(k=>{
     document.getElementById("pane"+k[0].toUpperCase()+k.slice(1)).classList.toggle("hidden",k!==v);
     document.getElementById("nav"+k[0].toUpperCase()+k.slice(1)).classList.toggle("on",k===v);
   });
-  document.getElementById("subTitle").textContent=v==="chat"?"Chatbox":v==="agent"?"Coding Agent":"Hardware & Services";
+  updateHeaderAndBars();
 }
 
-// Scope Ctrl+A strictly to the chatbox messages (or prompt textarea when typing)
+// Global keyboard shortcuts
 document.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+  if (e.key === "Escape") {
+    if (document.getElementById("lightbox").classList.contains("open")) {
+      closeLightbox();
+      return;
+    }
+    if (abortCtrl) {
+      stopGen();
+      toast("Stopped generation");
+      return;
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+    e.preventDefault();
+    newChat();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+    e.preventDefault();
+    toggleSide();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    setMode(appMode === "agent" ? "chat" : "agent");
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "a") {
     const active = document.activeElement;
     if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) return;
     const chatPane = document.getElementById("paneChat");
@@ -587,18 +805,122 @@ document.addEventListener("keydown", e => {
   }
 });
 
-function saveChats(){
-  const clean = chats.slice(0,40).map(c => ({
-    ...c,
-    messages: c.messages.map(m => ({...m, live: false, status: ""}))
-  }));
-  localStorage.setItem(storeKey, JSON.stringify(clean));
+function updateCtxBadge(){
+  const badge = document.getElementById("ctxBadge");
+  if(!badge) return;
+  const c = chats.find(x => x.id === curId);
+  let chars = customSysPrompt ? customSysPrompt.length : 0;
+  let imgs = 0;
+  if(c && c.messages){
+    c.messages.forEach(m => {
+      chars += (m.text || "").length;
+      if(m.images?.length) imgs += m.images.length;
+      if(m.toolLogs?.length) m.toolLogs.forEach(t => { chars += (t.summary || "").length + 12; });
+    });
+  }
+  const estToks = Math.round(chars / 3.8) + imgs * 1100;
+  const lim = curModel.includes("256k") ? "256K" : "128K";
+  const fmt = estToks >= 1000 ? `${(estToks/1000).toFixed(1)}K` : `${estToks}`;
+  badge.textContent = `~${fmt} / ${lim}`;
 }
+
+function saveChats(){
+  const clean = chats.slice(0, 60).map(c => ({
+    ...c,
+    messages: (c.messages || []).map(m => ({...m, live: false, status: ""}))
+  }));
+  // Try fast localStorage cache first; strip heavy base64 images ONLY from localStorage fallback if 5MB WebKit quota is exceeded
+  try {
+    localStorage.setItem(storeKey, JSON.stringify(clean));
+  } catch (_) {
+    try {
+      const slim = clean.map(c => ({
+        ...c,
+        messages: c.messages.map(m => ({...m, images: []}))
+      }));
+      localStorage.setItem(storeKey, JSON.stringify(slim));
+    } catch (__) {}
+  }
+  // Persist full conversations (including base64 pasted screenshots!) atomically on local disk via /api/chats
+  if (diskSyncTimer) clearTimeout(diskSyncTimer);
+  diskSyncTimer = setTimeout(() => {
+    apiFetch("/api/chats", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({chats: clean})
+    }).catch(() => {});
+  }, 180);
+  updateCtxBadge();
+}
+
+async function initChatsFromDisk(){
+  try {
+    const r = await apiFetch("/api/chats");
+    if (!r.ok) return;
+    const d = await r.json();
+    if (Array.isArray(d.chats) && d.chats.length) {
+      chats = sanitizeLoadedChats(d.chats);
+      if (!chats.find(x => x.id === curId)) curId = chats[0]?.id || null;
+      renderHist();
+      renderMsgs();
+      updateCtxBadge();
+    } else if (chats.length) {
+      // One-time seamless migration from WebKit localStorage to ~/.config/krater/chats.json
+      saveChats();
+    }
+  } catch (_) {}
+}
+
 function getCur(){let c=chats.find(x=>x.id===curId);if(!c){c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats()}return c}
 function newChat(){switchView("chat");const c={id:String(Date.now()),title:"New Session",messages:[]};chats.unshift(c);curId=c.id;saveChats();renderHist();renderMsgs();document.getElementById("prompt").focus()}
 function delChat(id,e){e.stopPropagation();chats=chats.filter(x=>x.id!==id);if(curId===id)curId=chats[0]?.id||null;saveChats();renderHist();renderMsgs()}
+function startRenameChat(id, e){
+  e.stopPropagation();
+  renamingId = id;
+  renderHist();
+}
 
-function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function exportChatMd(){
+  const c = chats.find(x => x.id === curId);
+  if(!c || !c.messages?.length){ toast("Nothing to export in this session yet"); return; }
+  const lines = [`# ${c.title}`, ``, `*Exported from Krater Studio · Preset: \`${curModel}\`*`, ``, `---`, ``];
+  c.messages.forEach(m => {
+    if(m.role === "user"){
+      lines.push(`## User`, ``, m.text || "*(Image attachment)*", ``);
+    } else {
+      lines.push(`## Assistant (${m.model || curModel}${m.meta ? " · " + m.meta : ""})`, ``);
+      if(m.toolLogs?.length){
+        lines.push(`<details><summary>Agent Steps (${m.toolLogs.length})</summary>`, ``);
+        m.toolLogs.forEach(t => lines.push(`- **${t.summary}**`));
+        lines.push(``, `</details>`, ``);
+      }
+      lines.push(m.text || "", ``, `---`, ``);
+    }
+  });
+  const md = lines.join("\n");
+  const slug = (c.title || "krater-session").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "krater-session";
+  const filename = `${slug}.md`;
+  if(window.webkit?.messageHandlers?.kraterExport){
+    window.webkit.messageHandlers.kraterExport.postMessage(JSON.stringify({filename, content: md}));
+    return;
+  }
+  const blob = new Blob([md], {type: "text/markdown;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast("Exported " + filename);
+}
+
+function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function renderDiffHtml(diffTxt){
+  return String(diffTxt || "").split("\n").map(ln => {
+    if(ln.startsWith("+++") || ln.startsWith("---") || ln.startsWith("@@")) return `<span class="d-hunk">${esc(ln)}</span>`;
+    if(ln.startsWith("+")) return `<span class="d-add">${esc(ln)}</span>`;
+    if(ln.startsWith("-")) return `<span class="d-del">${esc(ln)}</span>`;
+    return esc(ln);
+  }).join("\n");
+}
 function inlineMd(s){
   return esc(s)
     .replace(/`([^`]+)`/g,"<code>$1</code>")
@@ -660,16 +982,32 @@ function renderMd(txt){
     } else if(i%3===1){
       const lang=parts[i]||"code", code=parts[i+1]||"";
       const cid="c"+Math.random().toString(36).slice(2,9);
-      out+=`<div class="codeblock"><div class="codehdr"><span>${esc(lang)}</span><button class="fbtn" onclick="copyCode('${cid}')">Copy</button></div><pre><code id="${cid}">${esc(code)}</code></pre></div>`;
+      const codeBody = (lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch") ? renderDiffHtml(code) : esc(code);
+      out+=`<div class="codeblock"><div class="codehdr"><span>${esc(lang)}</span><button class="fbtn" onclick="copyCode('${cid}')">Copy</button></div><pre><code id="${cid}">${codeBody}</code></pre></div>`;
       i++;
     }
   }
   return out;
 }
 function copyCode(id){navigator.clipboard.writeText(document.getElementById(id).textContent);toast("Code copied!")}
-function copyReply(idx){
+function copyMsg(idx){
   const c=chats.find(x=>x.id===curId);
-  if(c&&c.messages[idx]){navigator.clipboard.writeText(c.messages[idx].text||"");toast("Reply copied!")}
+  if(c&&c.messages[idx]){navigator.clipboard.writeText(c.messages[idx].text||"");toast("Copied to clipboard!")}
+}
+function editUserMsg(idx){
+  const c=chats.find(x=>x.id===curId);
+  if(!c||!c.messages[idx]) return;
+  if(abortCtrl){abortCtrl.abort();abortCtrl=null}
+  const m=c.messages[idx];
+  promptEl.value = m.text || "";
+  promptEl.style.height="40px";
+  promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px";
+  pendingImgs = [...(m.images || [])];
+  renderPendingImgs();
+  c.messages = c.messages.slice(0, idx);
+  saveChats();renderMsgs();
+  promptEl.focus();
+  toast("Loaded message into composer — edit and press Enter");
 }
 function forkChat(idx){
   const c=chats.find(x=>x.id===curId);
@@ -713,15 +1051,43 @@ function retryReply(idx){
 
 function renderHist(){
   const el=document.getElementById("hist");el.innerHTML="";
-  chats.forEach(c=>{
+  const q=(document.getElementById("histSearch")?.value || "").trim().toLowerCase();
+  const filtered = q ? chats.filter(c => (c.title||"").toLowerCase().includes(q) || (c.messages||[]).some(m => (m.text||"").toLowerCase().includes(q))) : chats;
+  const cnt = document.getElementById("histCount");
+  if(cnt) cnt.textContent = chats.length ? String(filtered.length) : "";
+  filtered.forEach(c=>{
     const d=document.createElement("div");d.className="si"+(c.id===curId?" on":"");
-    d.onclick=()=>{curId=c.id;switchView("chat");renderHist();renderMsgs()};
+    if(renamingId === c.id){
+      const inp=document.createElement("input");
+      inp.className="sren-in";
+      inp.value=c.title;
+      const finish=(commit)=>{
+        if(commit && inp.value.trim()) c.title = inp.value.trim().slice(0, 48);
+        renamingId = null;
+        saveChats();renderHist();
+      };
+      inp.onkeydown=(ev)=>{
+        if(ev.key==="Enter"){ev.preventDefault();finish(true)}
+        else if(ev.key==="Escape"){ev.preventDefault();finish(false)}
+      };
+      inp.onblur=()=>finish(true);
+      d.appendChild(inp);
+      el.appendChild(d);
+      setTimeout(()=>{inp.focus();inp.select()}, 10);
+      return;
+    }
+    d.onclick=()=>{curId=c.id;switchView("chat");renderHist();renderMsgs();updateCtxBadge()};
+    d.ondblclick=(ev)=>startRenameChat(c.id, ev);
     const sp=document.createElement("span");
-    sp.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    sp.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1";
     sp.textContent=c.title;
-    const bt=document.createElement("button");bt.className="sdel";bt.textContent="×";
-    bt.onclick=(ev)=>delChat(c.id,ev);
-    d.appendChild(sp);d.appendChild(bt);el.appendChild(d);
+    const acts=document.createElement("div");acts.className="sacts";
+    const bRen=document.createElement("button");bRen.className="sbtn";bRen.textContent="✎";bRen.title="Rename session";
+    bRen.onclick=(ev)=>startRenameChat(c.id, ev);
+    const bDel=document.createElement("button");bDel.className="sbtn del";bDel.textContent="×";bDel.title="Delete session";
+    bDel.onclick=(ev)=>delChat(c.id,ev);
+    acts.appendChild(bRen);acts.appendChild(bDel);
+    d.appendChild(sp);d.appendChild(acts);el.appendChild(d);
   });
 }
 
@@ -752,7 +1118,7 @@ messagesEl.addEventListener("scroll", () => {
 
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
-  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyReply(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
+  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
   patchAiCard(d, m);
   return d;
 }
@@ -762,7 +1128,15 @@ function toolIcon(name){
   if(name==="read_file") return "📖";
   if(name==="write_file" || name==="edit_file") return "✏️";
   if(name==="run_command") return "⚡";
+  if(name==="web_search") return "🌐";
   return "🔧";
+}
+function formatToolBody(t){
+  if(t.diff){
+    const hdr = t.output ? `<div style="color:#94a3b8;margin-bottom:6px">${esc(t.output)}</div>` : "";
+    return hdr + renderDiffHtml(t.diff);
+  }
+  return esc(t.output || "");
 }
 function patchAiCard(d, m){
   d.querySelector(".speed").textContent=m.meta||"";
@@ -803,14 +1177,14 @@ function patchAiCard(d, m){
     const tlist = grp.querySelector(".tlist");
     if(tlist.childElementCount !== m.toolLogs.length){
       tlist.innerHTML = m.toolLogs.map(t =>
-        `<details class="tpill ${t.ok===false?'err':'ok'}"><summary><span>${toolIcon(t.name)} ${esc(t.summary)}</span><span style="font-size:10.5px;color:${t.ok===false?'#fca5a5':'#34d399'}">${t.running?'running...':(t.ok===false?'error':'done')}</span></summary><pre>${esc(t.output||"")}</pre></details>`
+        `<details class="tpill ${t.ok===false?'err':'ok'}"><summary><span>${toolIcon(t.name)} ${esc(t.summary)}</span><span style="font-size:10.5px;color:${t.ok===false?'#fca5a5':'#34d399'}">${t.running?'running...':(t.ok===false?'error':'done')}</span></summary><pre>${formatToolBody(t)}</pre></details>`
       ).join("");
     } else {
       const lastEl = tlist.lastElementChild;
       if(lastEl){
         lastEl.className = "tpill " + (last.ok===false ? "err" : "ok");
         lastEl.querySelector("summary").innerHTML = `<span>${toolIcon(last.name)} ${esc(last.summary)}</span><span style="font-size:10.5px;color:${last.ok===false?'#fca5a5':'#34d399'}">${last.running?'running...':(last.ok===false?'error':'done')}</span>`;
-        lastEl.querySelector("pre").textContent = last.output || "";
+        lastEl.querySelector("pre").innerHTML = formatToolBody(last);
       }
     }
   } else {
@@ -825,16 +1199,38 @@ function patchAiCard(d, m){
     acts.querySelector(".btn-bad").classList.toggle("bad", m.rating==="bad");
   }
 }
+
+function quickPrompt(txt){
+  promptEl.value = txt;
+  promptEl.style.height="40px";
+  promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px";
+  promptEl.focus();
+}
+
 function renderMsgs(){
   const el=document.getElementById("messages");
   const c=chats.find(x=>x.id===curId);
+  updateCtxBadge();
   if(!c||!c.messages.length){
-    el.innerHTML=`<div class="empty"><img src="/icon.svg" style="width:64px;height:64px"><h2>Krater Studio</h2><p>Running <b>Qwen4-35B-A3B</b> natively on your RX 7900 XTX with DFlash 2 speculative decoding and vision support.</p></div>`;
+    const chips = appMode === "agent"
+      ? [
+          ["🔍 Audit workspace", "Inspect the files in this workspace, summarize the architecture, and list the top 3 bugs or improvements worth making."],
+          ["🧪 Run & fix tests", "Find and run the project's build/test suite, diagnose any warnings or failures, and fix them cleanly."],
+          ["⚡ Optimize hot path", "Search this codebase for performance bottlenecks or thread-safety hazards and propose or implement targeted fixes."]
+        ]
+      : [
+          ["⚡ C++20 Thread Pool", "Write a complete, self-contained C++20 thread pool with futures, graceful shutdown, and a short main() example."],
+          ["🐍 Asyncio Debug", "A Linux asyncio service occasionally hangs on SIGTERM shutdown when workers are blocked on a queue. Explain the 3 most likely causes and show a clean fixed implementation."],
+          ["📦 Structured JSON", "Generate a valid JSON array of 10 Linux developer CLI tools with fields name, category, install_apt, and one_liner."]
+        ];
+    const chipHtml = chips.map(([lbl, p]) => `<button class="qchip" data-p="${esc(p)}" onclick="quickPrompt(this.dataset.p)">${esc(lbl)}</button>`).join("");
+    el.innerHTML=`<div class="empty"><img src="/icon.svg" style="width:64px;height:64px"><h2>Krater Studio</h2><p>Running <b>${esc(curModel)}</b> natively on your AMD Radeon GPU with DFlash 2 speculative decoding, vision paste, and local coding tools.</p><div class="qchips">${chipHtml}</div></div>`;
     return;
   }
   el.innerHTML="";
   c.messages.forEach((m, idx)=>{
     if(m.role==="user"){
+      const wrap=document.createElement("div");wrap.className="uwrap";
       const d=document.createElement("div");d.className="mu";d.textContent=m.text;
       (m.images||[]).forEach(src=>{
         const im=document.createElement("img");im.src=src;im.title="Click to inspect, copy, or save";
@@ -842,7 +1238,11 @@ function renderMsgs(){
         im.oncontextmenu=(e)=>{e.preventDefault();openLightbox(src)};
         d.appendChild(im);
       });
-      el.appendChild(d);
+      const ua=document.createElement("div");ua.className="uacts";
+      ua.innerHTML=`<button class="act-btn" onclick="editUserMsg(${idx})" title="Edit and resend from here">✎ Edit</button><button class="act-btn" onclick="copyMsg(${idx})" title="Copy prompt">📋 Copy</button>`;
+      wrap.appendChild(d);
+      wrap.appendChild(ua);
+      el.appendChild(wrap);
     } else {
       el.appendChild(buildAiCard(m, idx));
     }
@@ -894,7 +1294,7 @@ async function sendMsg(){
     await new Promise(r=>setTimeout(r,40));
   }
   const c=getCur();
-  if(!c.messages.length) c.title=(text||"Image chat").slice(0,34);
+  if(!c.messages.length) c.title=(text||"Image chat").slice(0,38);
   c.messages.push({role:"user",text,images:[...pendingImgs]});
   promptEl.value="";promptEl.style.height="40px";pendingImgs=[];renderPendingImgs();
   await runGeneration(c);
@@ -931,10 +1331,13 @@ async function runGeneration(c){
 
   const apiMsgs=[];
   if(isAgent){
+    const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
     apiMsgs.push({
       role: "system",
-      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.`
+      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${extraSys}`
     });
+  } else if(customSysPrompt.trim()){
+    apiMsgs.push({role: "system", content: customSysPrompt.trim()});
   }
   c.messages.slice(0,-1).forEach(m=>{
     if(m.role==="user"&&m.images?.length){
@@ -971,6 +1374,10 @@ async function runGeneration(c){
     for(let step=0; step<MAX_STEPS; step++){
       const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
       if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
+      if(samplingTemp !== "auto"){
+        const tv = parseFloat(samplingTemp);
+        if(!Number.isNaN(tv)) body.temperature = tv;
+      }
       if(isAgent && agentTools.length){
         body.tools = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : agentTools;
       }
@@ -978,7 +1385,6 @@ async function runGeneration(c){
       // Prevent hitting 128K context wall during huge multi-file agent runs by compacting very old tool outputs
       const totalChars = apiMsgs.reduce((acc, x) => acc + (typeof x.content === "string" ? x.content.length : 1000), 0);
       if (isAgent && totalChars > 320000) {
-        let toolIdx = 0;
         const toolIndices = apiMsgs.map((x, idx) => x.role === "tool" ? idx : -1).filter(idx => idx >= 0);
         const keepRecent = new Set(toolIndices.slice(-8));
         for (const idx of toolIndices) {
@@ -1073,7 +1479,7 @@ async function runGeneration(c){
           aiMsg.text += `\n\n⚠️ *Stopped runaway loop: agent repeated \`${tc.function.name}\` 3× with identical arguments.*`;
           break;
         }
-        const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", ok:true, running:true};
+        const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", diff:"", ok:true, running:true};
         aiMsg.toolLogs.push(logEntry);
         aiMsg.status=`Agent step ${step+1}: ${tc.function.name}...`;
         schedulePatch();
@@ -1093,10 +1499,12 @@ async function runGeneration(c){
         logEntry.ok = !!tj.ok;
         logEntry.summary = tj.summary || tc.function.name;
         logEntry.output = tj.output || "";
+        logEntry.diff = tj.diff || "";
         logEntry.running = false;
         schedulePatch();
 
-        apiMsgs.push({role:"tool", tool_call_id:tc.id, content:tj.output || ""});
+        const toolContent = tj.diff ? `${tj.output || ""}\n${tj.diff}` : (tj.output || "");
+        apiMsgs.push({role:"tool", tool_call_id:tc.id, content:toolContent});
       }
       if(loopStopped) break;
       aiMsg.status = `Thinking (step ${step+2})...`;
@@ -1161,9 +1569,15 @@ async function pollStatus(){
     document.getElementById("hwVram").textContent=vtxt;
     document.getElementById("hwFill").style.width=d.vram_total_gib?`${Math.min(100,(d.vram_used_gib/d.vram_total_gib)*100)}%`:"0%";
     document.getElementById("fTemp").textContent=`${d.temp_c??"--"}°C`;
+    document.getElementById("fPower").textContent=d.power_w!=null?`${d.power_w} W`:"";
     document.getElementById("fProf").textContent=d.gpu_profile;
     document.getElementById("fCpu").textContent=d.cpu_governor;
-    document.getElementById("hwGpu").textContent=`${d.temp_c??"--"}°C · ${d.gpu_profile}`;
+    const jTxt = d.junction_c!=null ? ` (${d.junction_c}°C hotspot)` : "";
+    const pTxt = d.power_w!=null ? ` · ${d.power_w} W` : "";
+    document.getElementById("hwGpu").textContent=`${d.temp_c??"--"}°C${jTxt}${pTxt}`;
+    const clkTxt = d.sclk_mhz!=null ? `${d.sclk_mhz} MHz` : "--";
+    const busyTxt = d.gpu_busy_pct!=null ? ` · ${d.gpu_busy_pct}% load` : "";
+    document.getElementById("hwClk").textContent=`${clkTxt}${busyTxt} · ${d.gpu_profile}`;
     document.getElementById("hwCpu").textContent=d.cpu_governor;
     document.getElementById("hwKrater").textContent=d.krater_active?"● Online":"● Stopped";
     document.getElementById("hwOc").textContent=d.opencode_active?"● Online":"● Not running";
@@ -1185,6 +1599,13 @@ function toggleSearx(){
 }
 function saveSearxUrl(v){searxUrl = v.trim(); localStorage.setItem("krater_searx_url", searxUrl);}
 
+function clearBenchBoard(){
+  benchHistory = [];
+  localStorage.removeItem("krater_bench_history_v1");
+  document.getElementById("benchOut").style.display = "none";
+  renderBenchBoard();
+  toast("Cleared benchmark leaderboard");
+}
 function renderBenchBoard(){
   const el=document.getElementById("benchBoard");
   if(!el) return;
@@ -1192,7 +1613,7 @@ function renderBenchBoard(){
     el.innerHTML=`<p style="font-size:12px;color:var(--dim)">No benchmark runs recorded yet. Click <b>Quick Bench</b> (~15s) or <b>Full 25K Bench</b> (~60s).</p>`;
     return;
   }
-  const rows = benchHistory.slice(0, 10).map(r =>
+  const rows = benchHistory.slice(0, 12).map(r =>
     `<tr><td><b>${esc(r.model)}</b></td><td>${esc(r.mode)}</td><td style="color:var(--ok);font-weight:700">${esc(r.write_avg)}</td><td>${esc(r.read_tps)}</td><td>${esc(r.when)}</td></tr>`
   ).join("");
   el.innerHTML=`<div class="abody"><table><thead><tr><th>Preset</th><th>Mode</th><th>Write Avg</th><th>Read (25K)</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -1201,28 +1622,66 @@ async function runBenchmark(mode){
   const b1=document.getElementById("benchBtn"), b2=document.getElementById("benchFullBtn"), out=document.getElementById("benchOut");
   b1.disabled=true; b2.disabled=true;
   out.style.display="block";
-  out.textContent=`Running ${mode} benchmark on ${curModel}...\n`;
+  out.textContent=`▶ Starting live ${mode} benchmark on ${curModel}...\n`;
   try{
     const r = await apiFetch("/api/benchmark", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({model: curModel, mode}),
+      body: JSON.stringify({model: curModel, mode, stream: true}),
     });
-    const d = await r.json();
-    out.textContent = d.output || d.error || "Done.";
-    if(d.ok){
-      benchHistory.unshift({
-        model: curModel,
-        mode,
-        write_avg: d.write_avg || "--",
-        read_tps: d.read_tps || "--",
-        when: new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
-      });
-      localStorage.setItem("krater_bench_history_v1", JSON.stringify(benchHistory.slice(0, 20)));
-      renderBenchBoard();
-      toast(`Benchmark done: ${d.write_avg || "complete"}`);
+    const ct = r.headers.get("Content-Type") || "";
+    if(ct.includes("text/event-stream")){
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = "", donePayload = null;
+      while(true){
+        const {value, done} = await reader.read();
+        if(done) break;
+        buf += dec.decode(value, {stream: true});
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for(const ln of lines){
+          if(!ln.startsWith("data: ")) continue;
+          const ev = JSON.parse(ln.slice(6));
+          if(ev.line !== undefined){
+            out.textContent += ev.line + "\n";
+            out.scrollTop = out.scrollHeight;
+          }
+          if(ev.done){
+            donePayload = ev;
+          }
+        }
+      }
+      if(donePayload && donePayload.ok){
+        benchHistory.unshift({
+          model: curModel,
+          mode,
+          write_avg: donePayload.write_avg || "--",
+          read_tps: donePayload.read_tps || "--",
+          when: new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
+        });
+        localStorage.setItem("krater_bench_history_v1", JSON.stringify(benchHistory.slice(0, 20)));
+        renderBenchBoard();
+        toast(`Benchmark done: ${donePayload.write_avg || "complete"}`);
+      } else {
+        toast("Benchmark failed — see output");
+      }
     } else {
-      toast("Benchmark failed — see output");
+      const d = await r.json();
+      out.textContent = d.output || d.error || "Done.";
+      if(d.ok){
+        benchHistory.unshift({
+          model: curModel,
+          mode,
+          write_avg: d.write_avg || "--",
+          read_tps: d.read_tps || "--",
+          when: new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
+        });
+        localStorage.setItem("krater_bench_history_v1", JSON.stringify(benchHistory.slice(0, 20)));
+        renderBenchBoard();
+        toast(`Benchmark done: ${d.write_avg || "complete"}`);
+      } else {
+        toast("Benchmark failed — see output");
+      }
     }
   }catch(err){
     out.textContent += "\nError: " + err.message;
@@ -1238,12 +1697,14 @@ async function loadTools(){
   }catch(_){}
 }
 document.getElementById("wsInput").value = workspaceDir;
+document.getElementById("sysPromptInput").value = customSysPrompt;
+syncThinkBtn();
+setTemp(samplingTemp);
 renderStepBtn();
 renderSearx();
 renderBenchBoard();
-const bmInit=document.getElementById("benchModel");if(bmInit) bmInit.textContent=curModel;
 setMode(appMode);
-renderPresets();loadModels();loadTools();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
+renderPresets();loadModels();loadTools();renderHist();renderMsgs();initChatsFromDisk();pollStatus();setInterval(pollStatus,2500);
 </script>
 </body></html>
 """
@@ -1259,7 +1720,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
         )
 
     def _check_csrf(self) -> bool:
@@ -1274,10 +1735,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _send_json(self, obj, code=200):
-        raw = json.dumps(obj).encode("utf-8")
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self._add_security_headers()
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -1324,6 +1785,10 @@ class Handler(BaseHTTPRequestHandler):
             stats["krater_active"] = service_active("krater.service")
             stats["opencode_active"] = service_active("krater-opencode.service")
             self._send_json(stats)
+        elif self.path == "/api/chats":
+            if not self._check_csrf():
+                return
+            self._send_json({"chats": load_saved_chats()})
         elif self.path == "/api/tools":
             if not self._check_csrf():
                 return
@@ -1344,7 +1809,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._check_csrf():
             return
-        parsed = urllib.parse.urlparse(self.path)
+        parsed = urllib.parse.parse_url(self.path) if hasattr(urllib.parse, "parse_url") else urllib.parse.urlparse(self.path)
         if parsed.path == "/api/chat":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > MAX_CHAT_BODY_BYTES:
@@ -1372,6 +1837,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 502)
             finally:
                 conn.close()
+        elif parsed.path == "/api/chats":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > MAX_CHAT_BODY_BYTES:
+                self._send_json({"ok": False, "error": "invalid payload size"}, 413)
+                return
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                chats_list = payload.get("chats")
+                if not isinstance(chats_list, list):
+                    self._send_json({"ok": False, "error": "chats must be a list"}, 400)
+                    return
+                save_chats_to_disk(chats_list)
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
         elif parsed.path == "/api/unload":
             try:
                 req = urllib.request.Request(
@@ -1406,6 +1886,7 @@ class Handler(BaseHTTPRequestHandler):
                 req_data = json.loads(self.rfile.read(length).decode("utf-8"))
                 model = str(req_data.get("model", "qwen4-128k")).strip()
                 mode = str(req_data.get("mode", "quick")).strip()
+                want_stream = bool(req_data.get("stream", False))
                 if not model or any(c in model for c in " ;&|$`"):
                     self._send_json({"ok": False, "error": "invalid model name"}, 400)
                     return
@@ -1413,20 +1894,66 @@ class Handler(BaseHTTPRequestHandler):
                 venv_py = repo_root / ".venv/bin/python"
                 py_bin = str(venv_py) if venv_py.exists() else sys.executable
                 bench_py = repo_root / "krater/bench.py"
-                cmd = [py_bin, str(bench_py), model, "--url", f"http://{KRATER_HOST}:{KRATER_PORT}"]
+                cmd = [py_bin, "-u", str(bench_py), model, "--url", f"http://{KRATER_HOST}:{KRATER_PORT}"]
                 if mode == "quick":
                     cmd += ["--what", "write", "--tokens", "180"]
-                proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=300)
-                out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
-                import re as _re
-                wm = _re.search(r"write\s+AVERAGE\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
-                rm = _re.search(r"read\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
-                self._send_json({
-                    "ok": proc.returncode == 0,
-                    "output": out,
-                    "write_avg": f"{wm.group(1)} tok/s" if wm else "--",
-                    "read_tps": f"{rm.group(1)} tok/s" if rm else ("--" if mode == "quick" else "n/a"),
-                })
+                env = dict(os.environ, PYTHONUNBUFFERED="1")
+
+                if want_stream:
+                    self.send_response(200)
+                    self._add_security_headers()
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    proc = subprocess.Popen(
+                        cmd,
+                        cwd=str(repo_root),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        bufsize=1,
+                        env=env,
+                        start_new_session=True,
+                    )
+                    collected = []
+                    try:
+                        assert proc.stdout is not None
+                        for raw_ln in proc.stdout:
+                            ln = raw_ln.rstrip("\r\n")
+                            collected.append(ln)
+                            pkt = f"data: {json.dumps({'line': ln})}\n\n".encode("utf-8")
+                            self.wfile.write(pkt)
+                            self.wfile.flush()
+                        proc.wait(timeout=10)
+                    except (BrokenPipeError, ConnectionResetError):
+                        try:
+                            os.killpg(proc.pid, 15)
+                        except OSError:
+                            pass
+                        return
+                    out = "\n".join(collected).strip()
+                    wm = re.search(r"write\s+AVERAGE\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                    rm = re.search(r"read\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                    done_evt = {
+                        "done": True,
+                        "ok": proc.returncode == 0,
+                        "output": out,
+                        "write_avg": f"{wm.group(1)} tok/s" if wm else "--",
+                        "read_tps": f"{rm.group(1)} tok/s" if rm else ("--" if mode == "quick" else "n/a"),
+                    }
+                    self.wfile.write(f"data: {json.dumps(done_evt)}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                else:
+                    proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=300, env=env)
+                    out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+                    wm = re.search(r"write\s+AVERAGE\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                    rm = re.search(r"read\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                    self._send_json({
+                        "ok": proc.returncode == 0,
+                        "output": out,
+                        "write_avg": f"{wm.group(1)} tok/s" if wm else "--",
+                        "read_tps": f"{rm.group(1)} tok/s" if rm else ("--" if mode == "quick" else "n/a"),
+                    })
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
         elif parsed.path == "/api/tool":
@@ -1453,9 +1980,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 entry = json.loads(self.rfile.read(length).decode("utf-8"))
-                fb_dir = Path.home() / ".config/krater"
-                fb_dir.mkdir(parents=True, exist_ok=True)
-                fb_file = fb_dir / "feedback.jsonl"
+                KRATER_CFG_DIR.mkdir(parents=True, exist_ok=True)
+                fb_file = KRATER_CFG_DIR / "feedback.jsonl"
                 with open(fb_file, "a", encoding="utf-8") as f:
                     f.write(json.dumps(entry, ensure_ascii=False) + "\n")
                 self._send_json({"ok": True})

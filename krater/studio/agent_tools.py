@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Workspace-jailed local coding agent tools for Krater Studio's Native Agent Mode."""
+import difflib
 import json
 import os
 import re
+import signal
 import subprocess
 import urllib.parse
 import urllib.request
@@ -10,7 +12,8 @@ from pathlib import Path
 
 MAX_READ_CHARS = 32000
 MAX_CMD_OUTPUT = 16000
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".rocm", ".cache"}
+MAX_DIFF_LINES = 48
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".rocm", ".cache", "build", "build-asan", "build-tsan"}
 
 WEB_SEARCH_SCHEMA = {
     "type": "function",
@@ -46,12 +49,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "search_files",
-            "description": "Search for a text or regex pattern across files in the workspace.",
+            "description": "Search for a text or regex pattern across files in the workspace (falls back to literal substring search automatically if pattern is not valid regex).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string", "description": "Regex or substring to search for"},
+                    "pattern": {"type": "string", "description": "Regex or literal code substring to search for"},
                     "path": {"type": "string", "description": "Relative subdirectory or file (default '.')"},
+                    "case_sensitive": {"type": "boolean", "description": "Case-sensitive match (default true)"},
                 },
                 "required": ["pattern"],
             },
@@ -131,6 +135,37 @@ def _resolve_in_workspace(workspace: Path, rel_path: str) -> Path:
     return candidate
 
 
+def _is_binary_file(fp: Path) -> bool:
+    try:
+        with open(fp, "rb") as f:
+            chunk = f.read(4096)
+        return b"\x00" in chunk
+    except OSError:
+        return False
+
+
+def _make_diff(old_text: str, new_text: str, rel_label: str) -> tuple[str, int, int]:
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
+    raw_diff = list(
+        difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=f"a/{rel_label}",
+            tofile=f"b/{rel_label}",
+            lineterm="",
+            n=2,
+        )
+    )
+    added = sum(1 for ln in raw_diff if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in raw_diff if ln.startswith("-") and not ln.startswith("---"))
+    if len(raw_diff) > MAX_DIFF_LINES:
+        shown = raw_diff[:MAX_DIFF_LINES] + [f"... ({len(raw_diff) - MAX_DIFF_LINES} more diff lines)"]
+    else:
+        shown = raw_diff
+    return "\n".join(shown), added, removed
+
+
 def execute_web_search(searx_url: str, query: str) -> dict:
     q = (query or "").strip()
     if not q:
@@ -158,7 +193,7 @@ def execute_web_search(searx_url: str, query: str) -> dict:
             lines.append(f"{i}. {title}\n   {url}\n   {snippet}")
         return {"ok": True, "summary": f"web_search '{q[:32]}': {len(results)} snippets", "output": "\n\n".join(lines)}
     except Exception as exc:
-        return {"ok": False, "summary": f"web_search failed", "output": f"Error contacting local SearXNG at {searx_url}: {exc}"}
+        return {"ok": False, "summary": "web_search failed", "output": f"Error contacting local SearXNG at {searx_url}: {exc}"}
 
 
 def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "") -> dict:
@@ -199,10 +234,15 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
         if name == "search_files":
             pattern = str(args.get("pattern", ""))
             rel = str(args.get("path", ".") or ".")
+            case_sensitive = args.get("case_sensitive", True) is not False
             if not pattern:
                 return {"ok": False, "summary": "search_files (empty pattern)", "output": "Error: pattern is required"}
             root = _resolve_in_workspace(ws, rel)
-            rx = re.compile(pattern)
+            flags = 0 if case_sensitive else re.IGNORECASE
+            try:
+                rx = re.compile(pattern, flags)
+            except re.error:
+                rx = re.compile(re.escape(pattern), flags)
             matches = []
             targets = [root] if root.is_file() else []
             if root.is_dir():
@@ -212,7 +252,7 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
                         targets.append(Path(dp) / fn)
             for fp in targets:
                 try:
-                    if fp.stat().st_size > 1024 * 1024:
+                    if fp.stat().st_size > 1024 * 1024 or _is_binary_file(fp):
                         continue
                     text = fp.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
@@ -225,13 +265,21 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
                 if len(matches) >= 80:
                     matches.append("... (truncated at 80 matches)")
                     break
-            return {"ok": True, "summary": f"Search '{pattern}': {len(matches)} matches", "output": "\n".join(matches) or "No matches found."}
+            shown_count = min(len(matches), 80)
+            return {"ok": True, "summary": f"Search '{pattern[:36]}': {shown_count} matches", "output": "\n".join(matches) or "No matches found."}
 
         if name == "read_file":
             rel = str(args.get("path", ""))
             fp = _resolve_in_workspace(ws, rel)
             if not fp.is_file():
                 return {"ok": False, "summary": f"read_file {rel} (missing)", "output": f"File not found: {rel}"}
+            if _is_binary_file(fp):
+                sz = fp.stat().st_size
+                return {
+                    "ok": False,
+                    "summary": f"Skipped binary file {fp.relative_to(ws)} ({sz} B)",
+                    "output": f"Cannot read binary file '{fp.relative_to(ws)}' ({sz} bytes) as text.",
+                }
             start = max(1, int(args.get("start_line", 1) or 1))
             end = max(start, int(args.get("end_line", start + 399) or (start + 399)))
             all_lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -247,10 +295,34 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             rel = str(args.get("path", ""))
             content = str(args.get("content", ""))
             fp = _resolve_in_workspace(ws, rel)
+            rel_label = str(fp.relative_to(ws))
+            old_text = ""
+            existed = fp.is_file() and not _is_binary_file(fp)
+            if existed:
+                try:
+                    old_text = fp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    existed = False
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(content, encoding="utf-8")
-            nlines = content.count("\n") + (1 if content else 0)
-            return {"ok": True, "summary": f"Wrote {fp.relative_to(ws)} ({nlines} lines)", "output": f"Successfully wrote {fp.relative_to(ws)} ({len(content)} bytes, {nlines} lines)."}
+            nlines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
+            if existed and old_text != content:
+                diff_txt, added, removed = _make_diff(old_text, content, rel_label)
+                return {
+                    "ok": True,
+                    "summary": f"Updated {rel_label} (+{added} -{removed})",
+                    "output": f"Successfully updated {rel_label} ({len(content)} bytes, +{added} -{removed} lines).",
+                    "diff": diff_txt,
+                }
+            diff_preview = "\n".join(f"+{ln}" for ln in content.splitlines()[:28])
+            if nlines > 28:
+                diff_preview += f"\n... (+{nlines - 28} more lines)"
+            return {
+                "ok": True,
+                "summary": f"Wrote {rel_label} (+{nlines} lines)",
+                "output": f"Successfully wrote {rel_label} ({len(content)} bytes, {nlines} lines).",
+                "diff": diff_preview,
+            }
 
         if name == "edit_file":
             rel = str(args.get("path", ""))
@@ -259,30 +331,55 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             fp = _resolve_in_workspace(ws, rel)
             if not fp.is_file():
                 return {"ok": False, "summary": f"edit_file {rel} (missing)", "output": f"File not found: {rel}"}
+            rel_label = str(fp.relative_to(ws))
             old = fp.read_text(encoding="utf-8")
             if not target or target not in old:
-                return {"ok": False, "summary": f"edit_file {rel} (target not found)", "output": "Error: exact target string not found in file."}
+                return {"ok": False, "summary": f"edit_file {rel_label} (target not found)", "output": "Error: exact target string not found in file. Read the target lines first to verify exact whitespace."}
             count = old.count(target)
             new = old.replace(target, replacement)
             fp.write_text(new, encoding="utf-8")
-            return {"ok": True, "summary": f"Edited {fp.relative_to(ws)} ({count} replacement{'s' if count != 1 else ''})", "output": f"Applied {count} replacement(s) in {fp.relative_to(ws)}."}
+            diff_txt, added, removed = _make_diff(old, new, rel_label)
+            return {
+                "ok": True,
+                "summary": f"Edited {rel_label} (+{added} -{removed})",
+                "output": f"Applied {count} replacement(s) in {rel_label} (+{added} -{removed} lines).",
+                "diff": diff_txt,
+            }
 
         if name == "run_command":
             cmd = str(args.get("command", "")).strip()
             if not cmd:
                 return {"ok": False, "summary": "run_command (empty)", "output": "Error: command is required"}
             timeout = max(5, min(int(args.get("timeout", 60) or 60), 120))
-            proc = subprocess.run(
+            short_cmd = cmd if len(cmd) <= 48 else cmd[:45] + "..."
+            proc = subprocess.Popen(
                 ["bash", "-lc", cmd],
                 cwd=str(ws),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=timeout,
+                start_new_session=True,
             )
-            combined = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.communicate(timeout=1.5)
+                except Exception:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    proc.communicate()
+                return {
+                    "ok": False,
+                    "summary": f"Timed out `{short_cmd}` ({timeout}s)",
+                    "output": f"Error: command timed out after {timeout}s (process group terminated cleanly).",
+                }
+            combined = (stdout or "") + (("\n[stderr]\n" + stderr) if stderr else "")
             if len(combined) > MAX_CMD_OUTPUT:
                 combined = combined[:MAX_CMD_OUTPUT] + "\n... (output truncated)"
-            short_cmd = cmd if len(cmd) <= 48 else cmd[:45] + "..."
             return {
                 "ok": proc.returncode == 0,
                 "summary": f"Ran `{short_cmd}` (exit {proc.returncode})",
@@ -290,7 +387,5 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             }
 
         return {"ok": False, "summary": f"Unknown tool: {name}", "output": f"Error: unknown tool '{name}'"}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "summary": f"{name} timed out", "output": "Error: command timed out."}
     except Exception as exc:
         return {"ok": False, "summary": f"{name} failed", "output": f"Error: {exc}"}

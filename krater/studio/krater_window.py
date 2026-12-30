@@ -67,7 +67,7 @@ headerbar button.titlebutton.close:hover {
 class KraterWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Krater Studio")
-        self.set_default_size(1240, 820)
+        self.set_default_size(1260, 830)
         self.set_position(Gtk.WindowPosition.CENTER)
 
         settings = Gtk.Settings.get_default()
@@ -106,6 +106,8 @@ class KraterWindow(Gtk.Window):
         ucm.connect("script-message-received::kraterImage", self._on_image_action)
         ucm.register_script_message_handler("kraterFolder")
         ucm.connect("script-message-received::kraterFolder", self._on_pick_folder)
+        ucm.register_script_message_handler("kraterExport")
+        ucm.connect("script-message-received::kraterExport", self._on_export_file)
         web = WebKit2.WebView(web_context=ctx, user_content_manager=ucm)
 
         ws = web.get_settings()
@@ -125,7 +127,7 @@ class KraterWindow(Gtk.Window):
                 WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION,
             ):
                 uri = decision.get_navigation_action().get_request().get_uri() or ""
-                if not (uri.startswith(f"http://127.0.0.1:{PORT}") or uri.startswith("about:")):
+                if not (uri.startswith(f"http://127.0.0.1:{PORT}") or uri.startswith("about:") or uri.startswith("blob:")):
                     decision.ignore()
                     return True
             return False
@@ -187,6 +189,29 @@ class KraterWindow(Gtk.Window):
                 if dlg.run() == Gtk.ResponseType.OK:
                     Path(dlg.get_filename()).write_bytes(raw)
                 dlg.destroy()
+        except Exception:
+            pass
+
+    def _on_export_file(self, _ucm, js_result):
+        try:
+            payload = json.loads(js_result.get_js_value().to_string())
+            filename = payload.get("filename") or "krater-session.md"
+            content = payload.get("content") or ""
+            dlg = Gtk.FileChooserDialog(
+                title="Export Session as Markdown",
+                parent=self,
+                action=Gtk.FileChooserAction.SAVE,
+            )
+            dlg.add_buttons(
+                Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                Gtk.STOCK_SAVE, Gtk.ResponseType.OK,
+            )
+            dlg.set_do_overwrite_confirmation(True)
+            dlg.set_current_name(filename)
+            if dlg.run() == Gtk.ResponseType.OK:
+                Path(dlg.get_filename()).write_text(content, encoding="utf-8")
+                self.web.run_javascript("window.toast && window.toast('Exported Markdown file!');", None, None)
+            dlg.destroy()
         except Exception:
             pass
 
