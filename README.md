@@ -202,7 +202,8 @@ The Anthropic Messages API is also served at `http://127.0.0.1:8085/v1/messages`
 - [**Valinor**](https://github.com/chaples55/Avalon-TP) (MIT): Column layout for Mistral 5 Nano's expert matrices
 - **DFlash 2 drafters** by [dari-ai](https://huggingface.co/dari-ai/Qwen4-35B-A3B-DFlash2-Agent), [quant-mind](https://huggingface.co/quant-mind/Qwen4-35B-A3B-Dflash2-Uncensored-Agent), and [omkardamame](https://huggingface.co/omkardamame/Qwen4-35B-A3B-DFlash2-v3)
 - **Model packs** by [jesdga](https://huggingface.co/jesdga), [L3Digital](https://huggingface.co/L3Digital), and [Delamain21](https://huggingface.co/Delamain21)
-- **Linux Mint / Ubuntu adaptation (`krater-linuxmint`)**: Linux ROCm 7.10.0 self-contained build/runtime scripts, Linux GPU/CPU/`memlock` tuning script, and the optional **Krater Studio** desktop chatbox & OpenCode integration
+- [**RDNA4 Lab**](https://github.com/parth-thakre/rdna4-lab) by **parth-thakre**: Inspiration for Krater Studio's in-app benchmark leaderboard, automatic runaway agent-loop protection, and opt-in local SearXNG web search
+- **Linux Mint / Ubuntu adaptation (`krater-linuxmint`)**: Linux ROCm 7.10.0 self-contained build/runtime scripts, Linux GPU/CPU/`memlock` tuning script, and the optional **Krater Studio** desktop chatbox & Native Local Agent Mode
 
 ## License
 

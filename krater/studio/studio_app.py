@@ -18,7 +18,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agent_tools import TOOL_SCHEMAS, execute_tool
+from agent_tools import TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
 KRATER_HOST = "127.0.0.1"
@@ -336,22 +336,48 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
       </div>
     </div>
 
-    <!-- Hardware & Services View -->
-    <div class="pane hidden" id="paneHw">
-      <div class="center-card">
-        <h2>AMD GPU Hardware &amp; Services</h2>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <div style="display:flex;justify-content:space-between;font-size:13px"><span>VRAM Usage</span><b id="hwVram">--</b></div>
-          <div class="vbar"><div class="vfill" id="hwFill"></div></div>
+    <!-- Hardware, Benchmarks & Local Tools View -->
+    <div class="pane hidden" id="paneHw" style="overflow-y:auto;padding:24px 0">
+      <div style="display:flex;flex-direction:column;gap:16px;width:min(680px,92%);margin:0 auto">
+        <div class="center-card" style="margin:0;width:100%">
+          <h2>AMD GPU Hardware &amp; Services</h2>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;justify-content:space-between;font-size:13px"><span>VRAM Usage</span><b id="hwVram">--</b></div>
+            <div class="vbar"><div class="vfill" id="hwFill"></div></div>
+          </div>
+          <div class="stat-row"><span>GPU Temp / Power Profile</span><b id="hwGpu">--</b></div>
+          <div class="stat-row"><span>CPU Scaling Governor</span><b id="hwCpu">--</b></div>
+          <div class="stat-row"><span>Krater Engine (port 8085)</span><b id="hwKrater">--</b></div>
+          <div class="stat-row"><span>OpenCode Server (port 4096)</span><b id="hwOc">--</b></div>
+          <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
+            <button class="send" style="padding:9px 16px" onclick="freeVram()">Unload Model &amp; Free VRAM</button>
+            <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('restart')">Restart Services</button>
+            <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('stop')">Stop Services</button>
+          </div>
         </div>
-        <div class="stat-row"><span>GPU Temp / Power Profile</span><b id="hwGpu">--</b></div>
-        <div class="stat-row"><span>CPU Scaling Governor</span><b id="hwCpu">--</b></div>
-        <div class="stat-row"><span>Krater Engine (port 8085)</span><b id="hwKrater">--</b></div>
-        <div class="stat-row"><span>OpenCode Server (port 4096)</span><b id="hwOc">--</b></div>
-        <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
-          <button class="send" style="padding:9px 16px" onclick="freeVram()">Unload Model &amp; Free VRAM</button>
-          <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('restart')">Restart Services</button>
-          <button class="pill-btn" style="padding:9px 14px" onclick="svcAction('stop')">Stop Services</button>
+
+        <div class="center-card" style="margin:0;width:100%">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h2>In-App Benchmark &amp; Leaderboard</h2>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button class="send" id="benchBtn" style="padding:7px 14px" onclick="runBenchmark('quick')">▶ Quick Bench</button>
+              <button class="pill-btn" id="benchFullBtn" style="padding:7px 12px" onclick="runBenchmark('full')">Full 25K Bench</button>
+            </div>
+          </div>
+          <p style="font-size:12.5px">Benchmarks your active preset (<b id="benchModel">qwen4-128k</b>) live and records results locally so you can compare presets and tuning.</p>
+          <pre id="benchOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:180px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
+          <div id="benchBoard"></div>
+        </div>
+
+        <div class="center-card" style="margin:0;width:100%">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h2>Opt-In Local Web Search (SearXNG)</h2>
+            <button class="pill-btn" id="searxToggle" onclick="toggleSearx()">Off (Air-Gapped)</button>
+          </div>
+          <p style="font-size:12.5px">Off by default. When enabled, Agent Mode gains a <code>web_search</code> tool (max 5 snippets/call) locked strictly to your local loopback SearXNG instance.</p>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input class="ws-in" id="searxUrlInput" placeholder="http://127.0.0.1:8888" oninput="saveSearxUrl(this.value)">
+          </div>
         </div>
       </div>
     </div>
@@ -399,7 +425,11 @@ let appMode = localStorage.getItem("krater_mode") || "chat";
 let workspaceDir = localStorage.getItem("krater_workspace") || "";
 let maxAgentSteps = parseInt(localStorage.getItem("krater_max_steps") ?? "250", 10);
 if (Number.isNaN(maxAgentSteps)) maxAgentSteps = 250;
+let searxEnabled = localStorage.getItem("krater_searx_on") === "1";
+let searxUrl = localStorage.getItem("krater_searx_url") || "http://127.0.0.1:8888";
+let benchHistory = JSON.parse(localStorage.getItem("krater_bench_history_v1") || "[]");
 let agentTools = [];
+let webSearchTool = null;
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
 let abortCtrl = null;
@@ -483,7 +513,10 @@ function renderPresets(){
   });
   document.getElementById("subModel").textContent=curModel;
 }
-function selectModel(m){curModel=m;localStorage.setItem("krater_model",m);renderPresets()}
+function selectModel(m){
+  curModel=m;localStorage.setItem("krater_model",m);renderPresets();
+  const bm=document.getElementById("benchModel");if(bm) bm.textContent=m;
+}
 function toggleThink(){
   thinkingOn=!thinkingOn;
   const b=document.getElementById("thinkBtn");
@@ -932,11 +965,15 @@ async function runGeneration(c){
 
   const MAX_STEPS = !isAgent ? 1 : (maxAgentSteps === 0 ? 10000 : maxAgentSteps);
   let hitStepLimit = false;
+  let loopStopped = false;
+  const recentToolSigs = [];
   try{
     for(let step=0; step<MAX_STEPS; step++){
       const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
       if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
-      if(isAgent && agentTools.length) body.tools = agentTools;
+      if(isAgent && agentTools.length){
+        body.tools = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : agentTools;
+      }
 
       // Prevent hitting 128K context wall during huge multi-file agent runs by compacting very old tool outputs
       const totalChars = apiMsgs.reduce((acc, x) => acc + (typeof x.content === "string" ? x.content.length : 1000), 0);
@@ -1028,6 +1065,14 @@ async function runGeneration(c){
       for(const tc of calls){
         let parsedArgs={};
         try{parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};}catch(_){}
+        // Runaway-loop protection: stop automatically if the exact same tool+args repeats 3x in a row
+        const sig = tc.function.name + "::" + JSON.stringify(parsedArgs);
+        recentToolSigs.push(sig);
+        if(recentToolSigs.length >= 3 && recentToolSigs.slice(-3).every(s => s === sig)){
+          loopStopped = true;
+          aiMsg.text += `\n\n⚠️ *Stopped runaway loop: agent repeated \`${tc.function.name}\` 3× with identical arguments.*`;
+          break;
+        }
         const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", ok:true, running:true};
         aiMsg.toolLogs.push(logEntry);
         aiMsg.status=`Agent step ${step+1}: ${tc.function.name}...`;
@@ -1036,7 +1081,12 @@ async function runGeneration(c){
         const tr = await apiFetch("/api/tool", {
           method: "POST",
           headers: {"Content-Type":"application/json"},
-          body: JSON.stringify({workspace: workspaceDir, name: tc.function.name, arguments: parsedArgs}),
+          body: JSON.stringify({
+            workspace: workspaceDir,
+            name: tc.function.name,
+            arguments: parsedArgs,
+            searx_url: searxEnabled ? searxUrl : "",
+          }),
           signal: myCtrl.signal,
         });
         const tj = await tr.json();
@@ -1048,6 +1098,7 @@ async function runGeneration(c){
 
         apiMsgs.push({role:"tool", tool_call_id:tc.id, content:tj.output || ""});
       }
+      if(loopStopped) break;
       aiMsg.status = `Thinking (step ${step+2})...`;
       schedulePatch();
       if(maxAgentSteps > 0 && step === MAX_STEPS - 1) hitStepLimit = true;
@@ -1119,11 +1170,78 @@ async function pollStatus(){
     document.getElementById("agentSt").textContent=d.opencode_active?"● Online":"● Not running";
   }catch(_){}
 }
+function renderSearx(){
+  const b=document.getElementById("searxToggle");
+  if(!b) return;
+  b.textContent = searxEnabled ? "On (Local SearXNG)" : "Off (Air-Gapped)";
+  b.classList.toggle("on", searxEnabled);
+  document.getElementById("searxUrlInput").value = searxUrl;
+}
+function toggleSearx(){
+  searxEnabled = !searxEnabled;
+  localStorage.setItem("krater_searx_on", searxEnabled ? "1" : "0");
+  renderSearx();
+  toast(searxEnabled ? "Local SearXNG web_search enabled for Agent Mode" : "Local web_search disabled (air-gapped)");
+}
+function saveSearxUrl(v){searxUrl = v.trim(); localStorage.setItem("krater_searx_url", searxUrl);}
+
+function renderBenchBoard(){
+  const el=document.getElementById("benchBoard");
+  if(!el) return;
+  if(!benchHistory.length){
+    el.innerHTML=`<p style="font-size:12px;color:var(--dim)">No benchmark runs recorded yet. Click <b>Quick Bench</b> (~15s) or <b>Full 25K Bench</b> (~60s).</p>`;
+    return;
+  }
+  const rows = benchHistory.slice(0, 10).map(r =>
+    `<tr><td><b>${esc(r.model)}</b></td><td>${esc(r.mode)}</td><td style="color:var(--ok);font-weight:700">${esc(r.write_avg)}</td><td>${esc(r.read_tps)}</td><td>${esc(r.when)}</td></tr>`
+  ).join("");
+  el.innerHTML=`<div class="abody"><table><thead><tr><th>Preset</th><th>Mode</th><th>Write Avg</th><th>Read (25K)</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+async function runBenchmark(mode){
+  const b1=document.getElementById("benchBtn"), b2=document.getElementById("benchFullBtn"), out=document.getElementById("benchOut");
+  b1.disabled=true; b2.disabled=true;
+  out.style.display="block";
+  out.textContent=`Running ${mode} benchmark on ${curModel}...\n`;
+  try{
+    const r = await apiFetch("/api/benchmark", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({model: curModel, mode}),
+    });
+    const d = await r.json();
+    out.textContent = d.output || d.error || "Done.";
+    if(d.ok){
+      benchHistory.unshift({
+        model: curModel,
+        mode,
+        write_avg: d.write_avg || "--",
+        read_tps: d.read_tps || "--",
+        when: new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
+      });
+      localStorage.setItem("krater_bench_history_v1", JSON.stringify(benchHistory.slice(0, 20)));
+      renderBenchBoard();
+      toast(`Benchmark done: ${d.write_avg || "complete"}`);
+    } else {
+      toast("Benchmark failed — see output");
+    }
+  }catch(err){
+    out.textContent += "\nError: " + err.message;
+  }finally{
+    b1.disabled=false; b2.disabled=false;
+  }
+}
+
 async function loadTools(){
-  try{const r=await apiFetch("/api/tools");if(r.ok){const d=await r.json();agentTools=d.tools||[]}}catch(_){}
+  try{
+    const r=await apiFetch("/api/tools");
+    if(r.ok){const d=await r.json();agentTools=d.tools||[];webSearchTool=d.web_search_tool||null;}
+  }catch(_){}
 }
 document.getElementById("wsInput").value = workspaceDir;
 renderStepBtn();
+renderSearx();
+renderBenchBoard();
+const bmInit=document.getElementById("benchModel");if(bmInit) bmInit.textContent=curModel;
 setMode(appMode);
 renderPresets();loadModels();loadTools();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
 </script>
@@ -1209,7 +1327,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/tools":
             if not self._check_csrf():
                 return
-            self._send_json({"tools": TOOL_SCHEMAS})
+            self._send_json({"tools": TOOL_SCHEMAS, "web_search_tool": WEB_SEARCH_SCHEMA})
         elif self.path == "/api/models":
             if not self._check_csrf():
                 return
@@ -1279,6 +1397,38 @@ class Handler(BaseHTTPRequestHandler):
                 start_new_session=True,
             )
             self._send_json({"ok": True})
+        elif parsed.path == "/api/benchmark":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 4096:
+                self._send_json({"ok": False, "error": "invalid payload"}, 400)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                model = str(req_data.get("model", "qwen4-128k")).strip()
+                mode = str(req_data.get("mode", "quick")).strip()
+                if not model or any(c in model for c in " ;&|$`"):
+                    self._send_json({"ok": False, "error": "invalid model name"}, 400)
+                    return
+                repo_root = HERE.parent.parent
+                venv_py = repo_root / ".venv/bin/python"
+                py_bin = str(venv_py) if venv_py.exists() else sys.executable
+                bench_py = repo_root / "krater/bench.py"
+                cmd = [py_bin, str(bench_py), model, "--url", f"http://{KRATER_HOST}:{KRATER_PORT}"]
+                if mode == "quick":
+                    cmd += ["--what", "write", "--tokens", "180"]
+                proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, timeout=300)
+                out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+                import re as _re
+                wm = _re.search(r"write\s+AVERAGE\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                rm = _re.search(r"read\s+\d+\s+tokens\s+([\d.]+)\s+tok/s", out)
+                self._send_json({
+                    "ok": proc.returncode == 0,
+                    "output": out,
+                    "write_avg": f"{wm.group(1)} tok/s" if wm else "--",
+                    "read_tps": f"{rm.group(1)} tok/s" if rm else ("--" if mode == "quick" else "n/a"),
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
         elif parsed.path == "/api/tool":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 8 * 1024 * 1024:
@@ -1289,9 +1439,10 @@ class Handler(BaseHTTPRequestHandler):
                 ws = str(req_data.get("workspace", ""))
                 name = str(req_data.get("name", ""))
                 args = req_data.get("arguments") or {}
+                searx = str(req_data.get("searx_url", "") or "")
                 if not isinstance(args, dict):
                     args = {}
-                result = execute_tool(ws, name, args)
+                result = execute_tool(ws, name, args, searx_url=searx)
                 self._send_json(result)
             except Exception as exc:
                 self._send_json({"ok": False, "summary": "tool error", "output": str(exc)}, 400)

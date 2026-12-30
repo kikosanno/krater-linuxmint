@@ -1,13 +1,31 @@
 #!/usr/bin/env python3
 """Workspace-jailed local coding agent tools for Krater Studio's Native Agent Mode."""
+import json
 import os
 import re
 import subprocess
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 MAX_READ_CHARS = 32000
 MAX_CMD_OUTPUT = 16000
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".rocm", ".cache"}
+
+WEB_SEARCH_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": "Search the web through the user's opt-in local SearXNG instance (returns up to 5 snippets).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+            },
+            "required": ["query"],
+        },
+    },
+}
 
 TOOL_SCHEMAS = [
     {
@@ -113,7 +131,41 @@ def _resolve_in_workspace(workspace: Path, rel_path: str) -> Path:
     return candidate
 
 
-def execute_tool(workspace_str: str, name: str, args: dict) -> dict:
+def execute_web_search(searx_url: str, query: str) -> dict:
+    q = (query or "").strip()
+    if not q:
+        return {"ok": False, "summary": "web_search (empty query)", "output": "Error: query is required."}
+    parsed = urllib.parse.urlparse((searx_url or "").strip())
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return {
+            "ok": False,
+            "summary": "web_search blocked (non-local URL)",
+            "output": "Error: SearXNG URL must point to a local loopback host (127.0.0.1 or localhost).",
+        }
+    endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}/search?{urllib.parse.urlencode({'q': q, 'format': 'json'})}"
+    try:
+        req = urllib.request.Request(endpoint, headers={"Accept": "application/json", "User-Agent": "KraterStudio/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            data = json.loads(r.read().decode("utf-8", errors="replace"))
+        results = (data.get("results") or [])[:5]
+        if not results:
+            return {"ok": True, "summary": f"web_search '{q[:32]}': 0 results", "output": "No results found."}
+        lines = []
+        for i, item in enumerate(results, 1):
+            title = (item.get("title") or "").strip()
+            url = (item.get("url") or "").strip()
+            snippet = (item.get("content") or "").strip()[:280]
+            lines.append(f"{i}. {title}\n   {url}\n   {snippet}")
+        return {"ok": True, "summary": f"web_search '{q[:32]}': {len(results)} snippets", "output": "\n\n".join(lines)}
+    except Exception as exc:
+        return {"ok": False, "summary": f"web_search failed", "output": f"Error contacting local SearXNG at {searx_url}: {exc}"}
+
+
+def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "") -> dict:
+    if name == "web_search":
+        if not searx_url:
+            return {"ok": False, "summary": "web_search disabled", "output": "Error: Local SearXNG web search is disabled."}
+        return execute_web_search(searx_url, str(args.get("query", "")))
     if not workspace_str or not workspace_str.strip():
         return {"ok": False, "summary": f"{name}: no workspace", "output": "Error: Set a workspace folder first."}
     ws = Path(os.path.expanduser(workspace_str.strip())).resolve()

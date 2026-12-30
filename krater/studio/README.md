@@ -10,7 +10,9 @@
 
 - **Seamless dark-titlebar native window (`Obsidian Cockpit`):** Native GTK3 + WebKit2 desktop shell (`krater_window.py`) with an integrated `#0f121a` headerbar — falls back automatically to an app-mode Chromium/Brave window if WebKit2GTK is not installed.
 - **Streaming local chatbox:** Talks to your local Krater server with live `tok/s` & TTFT counters, collapsible **Thinking** blocks, full Markdown tables & code copy, native `Ctrl+V` screenshot paste & drag-and-drop image upload, fullscreen image lightbox (with native Copy/Save), **Send Now**, **Copy**, **Retry**, **Fork Conversation**, and local-only `👍`/`👎` feedback.
-- **Native Local Agent Mode (`⚡ Agent`):** Built-in autonomous coding agent with 6 workspace-jailed tools (`list_files`, `search_files`, `read_file`, `write_file`, `edit_file`, `run_command`), native folder picker, configurable step limit (`250` / `∞` / `80`), cross-turn tool memory, automatic old tool-output compaction, and a clean collapsible timeline.
+- **Native Local Agent Mode (`⚡ Agent`):** Built-in autonomous coding agent with 6 workspace-jailed tools (`list_files`, `search_files`, `read_file`, `write_file`, `edit_file`, `run_command`), native folder picker, configurable step limit (`250` / `∞` / `80`), cross-turn tool memory, automatic old tool-output compaction, **runaway-loop protection** (auto-stops if the exact same tool call repeats 3× in a row), and a clean collapsible timeline.
+- **In-App Benchmark Runner & Leaderboard (`📊`):** Run Quick or Full 25K benchmarks on any active preset directly inside Krater Studio and compare results locally.
+- **Opt-In Local Web Search (SearXNG):** Disabled by default to stay 100% air-gapped; when enabled, adds a `web_search` tool (max 5 snippets/call) strictly restricted to a local loopback SearXNG URL (`127.0.0.1` / `localhost`).
 - **Live AMD GPU hardware status bar:** Shows real-time VRAM usage, GPU temperature, active power profile (`COMPUTE`), CPU scaling governor, and a 1-click **Free VRAM** button to unload the model immediately before launching a game.
 - **Auto-starting `systemd --user` services:** Manages `krater.service` (uses **0 GB VRAM while idle** thanks to `lazy: true` and `idle-unload: 600`) and `krater-studio.service` automatically on login.
 - **Optional [OpenCode](https://opencode.ai) local coding agent integration:** Pass `--with-opencode` to install and pre-configure OpenCode against your local Krater server for autonomous multi-file edits, inline diffs, and shell execution.
@@ -64,3 +66,7 @@ Removes the user systemd services, Application Menu entries, Desktop shortcut, a
 ```bash
 bash krater/studio/uninstall_studio.sh
 ```
+
+## Credits
+
+In-app benchmark leaderboard, automatic runaway agent-loop protection, and opt-in local SearXNG web search were inspired by [**RDNA4 Lab**](https://github.com/parth-thakre/rdna4-lab) by **parth-thakre**.
