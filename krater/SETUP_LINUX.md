@@ -70,6 +70,18 @@ Once `Qwen4-35B-A3B-NVFP4-krater.basalt` finishes writing, you can reclaim ~34 G
 rm -f models/Qwen4-35B-A3B-NVFP4.basalt
 ```
 
+### Optional: Installing `qwen4-uncensored`
+
+To install **Qwen4-35B-A3B Heretic v3** alongside (or instead of) stock `qwen4`:
+
+```bash
+.venv/bin/python krater/models.py qwen4-uncensored
+rm -f models/Qwen4-35B-A3B-Uncensored-Heretic-v3-NVFP4.basalt
+```
+
+> [!WARNING]
+> `qwen4-uncensored` requires **~90 GB** of free disk space temporarily during splicing (~45 GB final) and has standard refusal guardrails largely removed. Be extra careful when using it with Agent Mode / shell-execution tools (always keep git commits or backups), and only use it for lawful, local workloads.
+
 ---
 
 ## 4. Recommended Linux Hardware Tuning

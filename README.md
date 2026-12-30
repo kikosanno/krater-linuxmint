@@ -144,6 +144,24 @@ The original Windows 11 PowerShell workflow (`krater\install.ps1`, `krater\start
 
 All models support image input. The Qwen4 models temporarily need twice the listed disk space during setup while splicing the merged drafter.
 
+### Optional: `qwen4-uncensored` (Qwen4-35B-A3B Heretic v3)
+
+If stock `qwen4` triggers false-positive refusals on benign local work (such as offline single-player game modding, defensive security research on your own machines, or creative writing), Krater supports the Apache-2.0 **Qwen4-35B-A3B Heretic v3** pack with the same DFlash 2 speculative drafter:
+
+```bash
+# Requires ~90 GB free disk space temporarily during splicing (~45 GB final after cleanup)
+.venv/bin/python krater/models.py qwen4-uncensored
+rm -f models/Qwen4-35B-A3B-Uncensored-Heretic-v3-NVFP4.basalt
+```
+
+Restart Krater (`bash krater/stop.sh && bash krater/start.sh` or `systemctl --user restart krater.service`) and `qwen4-uncensored-128k` / `qwen4-uncensored-256k` will appear automatically in `/v1/models` and Krater Studio.
+
+> [!WARNING]
+> **Risks & Responsibilities when using `qwen4-uncensored`:**
+> - **Reduced safety guardrails:** This variant has refusal behaviors largely removed and will comply with prompts that stock `qwen4` refuses, including potentially offensive, inaccurate, or hazardous outputs if prompted.
+> - **Higher risk in Agent Mode:** When paired with Krater Studio's Native Agent Mode (`run_command`, `write_file`, `edit_file`) or OpenCode, an uncensored model will **not** refuse risky or destructive shell commands. Always keep backups / git commits and review changes carefully.
+> - **User responsibility:** You are solely responsible for how you run local models and for complying with all applicable laws and platform terms. Do not use it to build malware, exploit systems you do not own, or cheat in online multiplayer games.
+
 ---
 
 ## API

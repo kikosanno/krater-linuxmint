@@ -9,7 +9,8 @@
 ## Features
 
 - **Seamless dark-titlebar native window (`Obsidian Cockpit`):** Native GTK3 + WebKit2 desktop shell (`krater_window.py`) with an integrated `#0f121a` headerbar — falls back automatically to an app-mode Chromium/Brave window if WebKit2GTK is not installed.
-- **Streaming local chatbox:** Talks to your local Krater server with live `tok/s` & TTFT counters, collapsible **Thinking** blocks, one-click code copy, multimodal image paste/upload (`Ctrl+V` or file picker), and preset switching (`qwen4-128k`, `qwen4-256k`, `qwen4-128k-busy`).
+- **Streaming local chatbox:** Talks to your local Krater server with live `tok/s` & TTFT counters, collapsible **Thinking** blocks, full Markdown tables & code copy, native `Ctrl+V` screenshot paste & drag-and-drop image upload, fullscreen image lightbox (with native Copy/Save), **Send Now**, **Copy**, **Retry**, **Fork Conversation**, and local-only `👍`/`👎` feedback.
+- **Native Local Agent Mode (`⚡ Agent`):** Built-in autonomous coding agent with 6 workspace-jailed tools (`list_files`, `search_files`, `read_file`, `write_file`, `edit_file`, `run_command`), native folder picker, configurable step limit (`250` / `∞` / `80`), cross-turn tool memory, automatic old tool-output compaction, and a clean collapsible timeline.
 - **Live AMD GPU hardware status bar:** Shows real-time VRAM usage, GPU temperature, active power profile (`COMPUTE`), CPU scaling governor, and a 1-click **Free VRAM** button to unload the model immediately before launching a game.
 - **Auto-starting `systemd --user` services:** Manages `krater.service` (uses **0 GB VRAM while idle** thanks to `lazy: true` and `idle-unload: 600`) and `krater-studio.service` automatically on login.
 - **Optional [OpenCode](https://opencode.ai) local coding agent integration:** Pass `--with-opencode` to install and pre-configure OpenCode against your local Krater server for autonomous multi-file edits, inline diffs, and shell execution.
