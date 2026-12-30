@@ -382,7 +382,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 <div class="toast" id="toast"></div>
 
 <script>
-const CSRF = "__CSRF_TOKEN__";
+let CSRF = "__CSRF_TOKEN__";
 const storeKey = "krater_studio_chats_v1";
 let chats = JSON.parse(localStorage.getItem(storeKey) || "[]");
 // Clean up any interrupted streaming state left over from a previous window close
@@ -405,9 +405,28 @@ let pendingImgs = [];
 let abortCtrl = null;
 let thinkingOn = true;
 
-function apiFetch(url, opts = {}) {
-  const headers = Object.assign({"X-Krater-Token": CSRF}, opts.headers || {});
-  return fetch(url, Object.assign({}, opts, {headers}));
+async function refreshCsrfToken() {
+  try {
+    const r = await fetch("/", {cache: "no-store"});
+    if (!r.ok) return false;
+    const html = await r.text();
+    const m = html.match(/let CSRF = "([^"]+)"/);
+    if (m && m[1]) { CSRF = m[1]; return true; }
+  } catch (_) {}
+  return false;
+}
+
+async function apiFetch(url, opts = {}) {
+  const doReq = () => {
+    const headers = Object.assign({"X-Krater-Token": CSRF}, opts.headers || {});
+    return fetch(url, Object.assign({}, opts, {headers}));
+  };
+  let res = await doReq();
+  if (res.status === 403) {
+    const ok = await refreshCsrfToken();
+    if (ok) res = await doReq();
+  }
+  return res;
 }
 
 let lbSrc = "";
