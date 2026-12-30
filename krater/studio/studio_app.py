@@ -33,7 +33,27 @@ CHATS_FILE = KRATER_CFG_DIR / "chats.json"
 CHATS_LOCK = threading.Lock()
 CSRF_TOKEN = secrets.token_urlsafe(24)
 MAX_CHAT_BODY_BYTES = 48 * 1024 * 1024  # 48 MiB cap for multimodal base64 image requests & disk chat sync
+MAX_AGENTS_MD_CHARS = 16000
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+
+def read_workspace_agents_md(workspace_str: str) -> dict:
+    if not workspace_str or not workspace_str.strip():
+        return {"found": False, "filename": "", "content": ""}
+    try:
+        ws = Path(os.path.expanduser(workspace_str.strip())).resolve()
+        if not ws.is_dir():
+            return {"found": False, "filename": "", "content": ""}
+        for name in ("AGENTS.md", "agents.md"):
+            cand = (ws / name).resolve()
+            if cand.parent == ws and cand.is_file():
+                raw = cand.read_text(encoding="utf-8", errors="replace")
+                truncated = len(raw) > MAX_AGENTS_MD_CHARS
+                content = raw[:MAX_AGENTS_MD_CHARS] + ("\n... [AGENTS.md truncated at 16K chars]" if truncated else "")
+                return {"found": True, "filename": name, "content": content, "chars": len(raw)}
+    except Exception:
+        pass
+    return {"found": False, "filename": "", "content": ""}
 
 
 def load_saved_chats() -> list:
@@ -434,6 +454,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <div class="wsbar hidden" id="wsBar">
       <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
       <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
+      <span class="ctx-badge" id="agentsMdBadge" style="display:none;color:var(--ok);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)" title="Workspace AGENTS.md detected and auto-loaded into Agent Mode">✓ AGENTS.md</span>
       <button class="pill-btn" onclick="pickWorkspace()">Browse...</button>
       <button class="pill-btn" id="stepBtn" onclick="cycleMaxSteps()" title="Click to toggle max autonomous agent steps (250 / ∞ / 80)">Steps: 250</button>
     </div>
@@ -585,6 +606,8 @@ let pendingImgs = [];
 let abortCtrl = null;
 let renamingId = null;
 let diskSyncTimer = null;
+let wsAgentsMd = "";
+let wsAgentsTimer = null;
 
 async function refreshCsrfToken() {
   try {
@@ -725,7 +748,39 @@ function setMode(m){
   else updateHeaderAndBars();
   renderMsgs();
 }
-function saveWorkspace(v){workspaceDir = v.trim(); localStorage.setItem("krater_workspace", workspaceDir);}
+async function refreshWorkspaceAgentsMd(){
+  const badge = document.getElementById("agentsMdBadge");
+  if(!workspaceDir){
+    wsAgentsMd = "";
+    if(badge) badge.style.display = "none";
+    updateCtxBadge();
+    return;
+  }
+  try{
+    const r = await apiFetch("/api/workspace-instructions?workspace=" + encodeURIComponent(workspaceDir));
+    if(r.ok){
+      const d = await r.json();
+      if(d.found && d.content){
+        wsAgentsMd = d.content;
+        if(badge){
+          badge.style.display = "inline-block";
+          badge.title = `Auto-loaded ${d.filename} (${d.chars} chars) from workspace root into Agent Mode`;
+        }
+        updateCtxBadge();
+        return;
+      }
+    }
+  }catch(_){}
+  wsAgentsMd = "";
+  if(badge) badge.style.display = "none";
+  updateCtxBadge();
+}
+function saveWorkspace(v){
+  workspaceDir = v.trim();
+  localStorage.setItem("krater_workspace", workspaceDir);
+  if(wsAgentsTimer) clearTimeout(wsAgentsTimer);
+  wsAgentsTimer = setTimeout(refreshWorkspaceAgentsMd, 250);
+}
 function renderStepBtn(){
   const b = document.getElementById("stepBtn");
   b.textContent = maxAgentSteps === 0 ? "Steps: ∞" : `Steps: ${maxAgentSteps}`;
@@ -810,6 +865,7 @@ function updateCtxBadge(){
   if(!badge) return;
   const c = chats.find(x => x.id === curId);
   let chars = customSysPrompt ? customSysPrompt.length : 0;
+  if(appMode === "agent" && wsAgentsMd) chars += wsAgentsMd.length;
   let imgs = 0;
   if(c && c.messages){
     c.messages.forEach(m => {
@@ -1331,10 +1387,12 @@ async function runGeneration(c){
 
   const apiMsgs=[];
   if(isAgent){
+    await refreshWorkspaceAgentsMd();
+    const agentsBlock = wsAgentsMd.trim() ? `\n\nWorkspace project instructions (AGENTS.md):\n${wsAgentsMd.trim()}` : "";
     const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
     apiMsgs.push({
       role: "system",
-      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${extraSys}`
+      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
     });
   } else if(customSysPrompt.trim()){
     apiMsgs.push({role: "system", content: customSysPrompt.trim()});
@@ -1704,7 +1762,7 @@ renderStepBtn();
 renderSearx();
 renderBenchBoard();
 setMode(appMode);
-renderPresets();loadModels();loadTools();renderHist();renderMsgs();initChatsFromDisk();pollStatus();setInterval(pollStatus,2500);
+renderPresets();loadModels();loadTools();renderHist();renderMsgs();initChatsFromDisk();refreshWorkspaceAgentsMd();pollStatus();setInterval(pollStatus,2500);
 </script>
 </body></html>
 """
@@ -1789,6 +1847,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._check_csrf():
                 return
             self._send_json({"chats": load_saved_chats()})
+        elif self.path.startswith("/api/workspace-instructions"):
+            if not self._check_csrf():
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ws = qs.get("workspace", [""])[0]
+            self._send_json(read_workspace_agents_md(ws))
         elif self.path == "/api/tools":
             if not self._check_csrf():
                 return
