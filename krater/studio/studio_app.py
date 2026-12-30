@@ -899,8 +899,32 @@ async function runGeneration(c){
       if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
       if(isAgent && agentTools.length) body.tools = agentTools;
 
+      // Prevent hitting 128K context wall during huge multi-file agent runs by compacting very old tool outputs
+      const totalChars = apiMsgs.reduce((acc, x) => acc + (typeof x.content === "string" ? x.content.length : 1000), 0);
+      if (isAgent && totalChars > 320000) {
+        let toolIdx = 0;
+        const toolIndices = apiMsgs.map((x, idx) => x.role === "tool" ? idx : -1).filter(idx => idx >= 0);
+        const keepRecent = new Set(toolIndices.slice(-8));
+        for (const idx of toolIndices) {
+          if (!keepRecent.has(idx) && typeof apiMsgs[idx].content === "string" && apiMsgs[idx].content.length > 600) {
+            apiMsgs[idx].content = apiMsgs[idx].content.slice(0, 450) + "\n... [earlier tool output compacted to save context]";
+          }
+        }
+      }
+
       const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:myCtrl.signal});
-      if(!res.ok) throw new Error("HTTP "+res.status);
+      if(!res.ok){
+        let detail = "HTTP " + res.status;
+        try {
+          const errTxt = await res.text();
+          const ej = JSON.parse(errTxt);
+          detail = ej.error?.message || ej.message || errTxt.slice(0, 200) || detail;
+        } catch(_) {}
+        if (res.status === 400 && /context|length|token|limit/i.test(detail)) {
+          detail += " — Tip: click '+ New Session' or switch to a 256K preset.";
+        }
+        throw new Error(detail);
+      }
       const reader=res.body.getReader(), dec=new TextDecoder();
       let buf="", stepText="", stepToks=0, stepChunks=0, stepFirst=null, stepLast=null;
       const tcMap={};
