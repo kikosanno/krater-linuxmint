@@ -296,7 +296,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     </div>
     <div class="wsbar hidden" id="wsBar">
       <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
-      <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/pengvin-review)" oninput="saveWorkspace(this.value)">
+      <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/projects/my-app)" oninput="saveWorkspace(this.value)">
       <button class="pill-btn" onclick="pickWorkspace()">Browse...</button>
       <button class="pill-btn" id="stepBtn" onclick="cycleMaxSteps()" title="Click to toggle max autonomous agent steps (250 / ∞ / 80)">Steps: 250</button>
     </div>
