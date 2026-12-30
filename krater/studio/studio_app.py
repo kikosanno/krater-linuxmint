@@ -442,10 +442,12 @@ function renderBlocks(text){
       continue;
     }
     let para=[];
-    while(i<lines.length && lines[i].trim() && !/^(#{1,3}\s|---+$|\s*[-*]\s+|\s*\d+\.\s+|>\s|\|)/.test(lines[i])){
+    while(i<lines.length && lines[i].trim() && !/^(#{1,3}\s|---+$|\s*[-*]\s+|\s*\d+\.\s+|>\s)/.test(lines[i])){
+      if(lines[i].trim().startsWith("|") && i+1<lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i+1])) break;
       para.push(inlineMd(lines[i]));i++;
     }
     if(para.length) out+=`<p>${para.join("<br>")}</p>`;
+    else i++;
   }
   return out;
 }
@@ -484,6 +486,34 @@ function renderHist(){
   });
 }
 
+function buildAiCard(m, idx){
+  const d=document.createElement("div");d.className="ma";
+  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span><button class="fbtn copy-msg" style="display:none" onclick="copyReply(${idx})">Copy</button></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="abody"></div>`;
+  patchAiCard(d, m);
+  return d;
+}
+function patchAiCard(d, m){
+  d.querySelector(".speed").textContent=m.meta||"";
+  d.querySelector(".copy-msg").style.display=(m.text&&!m.live)?"inline-block":"none";
+  const st=d.querySelector(".status-slot");
+  if(m.live && !m.thinking && !m.text){
+    st.innerHTML=`<div class="status-pill"><span class="pdot"></span>${esc(m.status||"Loading model into VRAM...")}</div>`;
+  } else {
+    st.innerHTML="";
+  }
+  const det=d.querySelector("details.think");
+  if(m.thinking){
+    det.style.display="block";
+    det.querySelector("summary").textContent=(m.live && !m.text)?`Thinking... (${m.thinkSec||"0.0"}s)`:`Thought${m.thinkSec?` for ${m.thinkSec}s`:""}`;
+    det.querySelector("pre").textContent=m.thinking;
+    if(m.live && !m.text && !det.dataset.userToggled) det.open=true;
+    if(!m.live && !det.dataset.userToggled) det.open=false;
+  } else {
+    det.style.display="none";
+  }
+  const body=d.querySelector(".abody");
+  body.innerHTML=m.text?renderMd(m.text):"";
+}
 function renderMsgs(){
   const el=document.getElementById("messages");
   const c=chats.find(x=>x.id===curId);
@@ -498,18 +528,7 @@ function renderMsgs(){
       (m.images||[]).forEach(src=>{const im=document.createElement("img");im.src=src;d.appendChild(im)});
       el.appendChild(d);
     } else {
-      const d=document.createElement("div");d.className="ma";
-      let h=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r">${m.meta?`<span class="speed">${esc(m.meta)}</span>`:""}${m.text&&!m.live?`<button class="fbtn copy-msg" onclick="copyReply(${idx})">Copy</button>`:""}</span></div>`;
-      if(m.live && !m.thinking && !m.text){
-        h+=`<div class="status-pill"><span class="pdot"></span>${esc(m.status||"Loading model into VRAM...")}</div>`;
-      }
-      if(m.thinking){
-        const tlabel = m.live && !m.text ? `Thinking... (${m.thinkSec||"0.0"}s)` : `Thought${m.thinkSec?` for ${m.thinkSec}s`:""}`;
-        const openAttr = (m.live && !m.text) ? " open" : "";
-        h+=`<details class="think"${openAttr}><summary>${esc(tlabel)}</summary><pre>${esc(m.thinking)}</pre></details>`;
-      }
-      if(m.text) h+=`<div class="abody">${renderMd(m.text)}</div>`;
-      d.innerHTML=h;el.appendChild(d);
+      el.appendChild(buildAiCard(m, idx));
     }
   });
   el.scrollTop=el.scrollHeight;
@@ -542,6 +561,25 @@ async function sendMsg(){
   promptEl.value="";promptEl.style.height="40px";pendingImgs=[];renderPendingImgs();
   const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null};
   c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
+  const msgsEl=document.getElementById("messages");
+  const aiCard=msgsEl.lastElementChild;
+  if(aiCard){
+    const det=aiCard.querySelector("details.think");
+    if(det) det.addEventListener("click",()=>{det.dataset.userToggled="1"});
+  }
+  let rafScheduled=false;
+  const schedulePatch=()=>{
+    if(rafScheduled) return;
+    rafScheduled=true;
+    requestAnimationFrame(()=>{
+      rafScheduled=false;
+      if(aiCard && aiCard.isConnected){
+        const nearBottom=(msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight) < 120;
+        patchAiCard(aiCard, aiMsg);
+        if(nearBottom) msgsEl.scrollTop=msgsEl.scrollHeight;
+      }
+    });
+  };
 
   const apiMsgs=c.messages.slice(0,-1).map(m=>{
     if(m.role==="user"&&m.images?.length){
@@ -562,7 +600,7 @@ async function sendMsg(){
     if(!tFirst && aiMsg.live){
       const sec=((performance.now()-t0)/1000).toFixed(1);
       aiMsg.status = sec > 2.0 ? `Loading model into VRAM... (${sec}s)` : `Starting... (${sec}s)`;
-      renderMsgs();
+      schedulePatch();
     }
   }, 250);
 
@@ -601,7 +639,7 @@ async function sendMsg(){
             aiMsg.meta=`⚡ ${tps} tok/s · TTFT ${ttft}s`;
             document.getElementById("fSpeed").textContent=`${tps} tok/s`;
             document.getElementById("fSpeed").style.color="var(--ok)";
-            renderMsgs();
+            schedulePatch();
           }
         }
       }
@@ -620,7 +658,9 @@ async function sendMsg(){
     clearInterval(waitTimer);
     aiMsg.live=false;aiMsg.status="";
     abortCtrl=null;document.getElementById("stopBtn").style.display="none";document.getElementById("sendBtn").disabled=false;
-    saveChats();renderMsgs();
+    saveChats();
+    if(aiCard && aiCard.isConnected) patchAiCard(aiCard, aiMsg);
+    else renderMsgs();
   }
 }
 
