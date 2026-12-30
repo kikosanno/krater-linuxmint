@@ -1,7 +1,7 @@
 # Krater Studio (Optional Linux Desktop App)
 
 <p align="center">
-  <img src="preview.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox on Linux" width="760">
+  <img src="preview-v2.png" alt="Krater Studio — Obsidian Cockpit standalone desktop chatbox & local coding agent on Linux" width="760">
 </p>
 
 **Krater Studio** is an optional standalone desktop program for Krater on Linux Mint / Ubuntu. Core Krater does not depend on it and can always be used directly via `bash krater/start.sh` and `http://127.0.0.1:8085`.
