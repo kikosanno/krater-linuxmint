@@ -306,6 +306,7 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(content, encoding="utf-8")
             nlines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
+            backup = {"path": rel_label, "existed": existed, "old_content": old_text if existed and len(old_text) <= 250000 else None}
             if existed and old_text != content:
                 diff_txt, added, removed = _make_diff(old_text, content, rel_label)
                 return {
@@ -313,6 +314,7 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
                     "summary": f"Updated {rel_label} (+{added} -{removed})",
                     "output": f"Successfully updated {rel_label} ({len(content)} bytes, +{added} -{removed} lines).",
                     "diff": diff_txt,
+                    "backup": backup,
                 }
             diff_preview = "\n".join(f"+{ln}" for ln in content.splitlines()[:28])
             if nlines > 28:
@@ -322,6 +324,7 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
                 "summary": f"Wrote {rel_label} (+{nlines} lines)",
                 "output": f"Successfully wrote {rel_label} ({len(content)} bytes, {nlines} lines).",
                 "diff": diff_preview,
+                "backup": backup,
             }
 
         if name == "edit_file":
@@ -339,11 +342,13 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
             new = old.replace(target, replacement)
             fp.write_text(new, encoding="utf-8")
             diff_txt, added, removed = _make_diff(old, new, rel_label)
+            backup = {"path": rel_label, "existed": True, "old_content": old if len(old) <= 250000 else None}
             return {
                 "ok": True,
                 "summary": f"Edited {rel_label} (+{added} -{removed})",
                 "output": f"Applied {count} replacement(s) in {rel_label} (+{added} -{removed} lines).",
                 "diff": diff_txt,
+                "backup": backup,
             }
 
         if name == "run_command":
@@ -389,3 +394,36 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "")
         return {"ok": False, "summary": f"Unknown tool: {name}", "output": f"Error: unknown tool '{name}'"}
     except Exception as exc:
         return {"ok": False, "summary": f"{name} failed", "output": f"Error: {exc}"}
+
+
+def revert_backups(workspace_str: str, backups: list) -> dict:
+    """Restore workspace-jailed file snapshots captured before an agent turn's write/edit calls."""
+    if not workspace_str or not workspace_str.strip():
+        return {"ok": False, "error": "No workspace specified"}
+    ws = Path(os.path.expanduser(workspace_str.strip())).resolve()
+    if not ws.is_dir():
+        return {"ok": False, "error": f"Workspace does not exist: {ws}"}
+    if not isinstance(backups, list) or not backups:
+        return {"ok": False, "error": "No file backups to revert"}
+    restored = []
+    skipped = []
+    for item in backups:
+        try:
+            rel = str(item.get("path", ""))
+            fp = _resolve_in_workspace(ws, rel)
+            existed = bool(item.get("existed", False))
+            if not existed:
+                if fp.is_file():
+                    fp.unlink()
+                    restored.append(f"deleted {rel}")
+            else:
+                old_c = item.get("old_content")
+                if old_c is None:
+                    skipped.append(f"{rel} (too large for inline snapshot)")
+                    continue
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text(str(old_c), encoding="utf-8")
+                restored.append(f"restored {rel}")
+        except Exception as exc:
+            skipped.append(f"{item.get('path', '?')}: {exc}")
+    return {"ok": len(restored) > 0, "restored": restored, "skipped": skipped}

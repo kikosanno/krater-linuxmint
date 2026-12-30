@@ -3,12 +3,14 @@
 Native Local Coding Agent, OpenCode hub, and live AMD GPU hardware status bar for Krater on Linux.
 Serves strictly on 127.0.0.1:8090 with per-boot CSRF token protection and zero external dependencies.
 """
+import base64
 import glob
 import http.client
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from agent_tools import TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool
+from agent_tools import TOOL_SCHEMAS, WEB_SEARCH_SCHEMA, execute_tool, revert_backups
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
@@ -34,7 +36,77 @@ CHATS_LOCK = threading.Lock()
 CSRF_TOKEN = secrets.token_urlsafe(24)
 MAX_CHAT_BODY_BYTES = 48 * 1024 * 1024  # 48 MiB cap for multimodal base64 image requests & disk chat sync
 MAX_AGENTS_MD_CHARS = 16000
+MAX_DOC_CHARS = 120000
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
+
+MODEL_PACK_CATALOG = [
+    {"id": "qwen4", "name": "Qwen4-35B-A3B NVFP4", "size": "~35 GB", "presets": ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"], "note": "Fastest all-rounder (360–738 tok/s) + DFlash 2"},
+    {"id": "qwen4-uncensored", "name": "Qwen4-35B-A3B Heretic v3", "size": "~45 GB", "presets": ["qwen4-uncensored-128k", "qwen4-uncensored-256k"], "note": "Uncensored Qwen4 + DFlash 2 (~90 GB peak during splice)"},
+    {"id": "glimmer", "name": "Muse Glimmer 1.5 30B", "size": "~20 GB", "presets": ["glimmer-128k", "glimmer-256k"], "note": "Compact 20 GB uncensored NVFP4 pack"},
+    {"id": "mistral", "name": "Mistral 5 Nano 95B-A7B", "size": "~60 GB", "presets": ["mistral5-nano-128k", "mistral5-nano-256k"], "note": "Large 95B MoE MXFP4 + EAGLE-3 drafter"},
+]
+
+
+def get_model_packs_status() -> list:
+    repo_root = HERE.parent.parent
+    cfg_path = repo_root / "krater/config.json"
+    configured_presets = set()
+    if cfg_path.exists():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            models_cfg = cfg.get("models")
+            if isinstance(models_cfg, dict):
+                configured_presets.update(models_cfg.keys())
+            elif isinstance(models_cfg, list):
+                for entry in models_cfg:
+                    if isinstance(entry, dict):
+                        for k in ("alias", "name", "id"):
+                            if entry.get(k):
+                                configured_presets.add(str(entry[k]))
+        except Exception:
+            pass
+    out = []
+    for item in MODEL_PACK_CATALOG:
+        installed = any(p in configured_presets for p in item["presets"])
+        out.append({**item, "installed": installed})
+    return out
+
+
+def extract_document_text(filename: str, raw_bytes: bytes) -> dict:
+    ext = Path(filename or "").suffix.lower()
+    if ext == ".pdf":
+        pdftotext = shutil.which("pdftotext")
+        if not pdftotext:
+            return {"ok": False, "error": "pdftotext not found. Install poppler-utils: sudo apt install poppler-utils"}
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_pdf = tf.name
+        try:
+            proc = subprocess.run(
+                [pdftotext, "-layout", tmp_pdf, "-"],
+                capture_output=True,
+                timeout=30,
+            )
+            if proc.returncode != 0:
+                err = proc.stderr.decode("utf-8", errors="replace").strip()
+                return {"ok": False, "error": f"PDF extraction failed: {err or 'unreadable PDF'}"}
+            text = proc.stdout.decode("utf-8", errors="replace").strip()
+        finally:
+            try:
+                os.unlink(tmp_pdf)
+            except OSError:
+                pass
+    else:
+        if b"\x00" in raw_bytes[:4096]:
+            return {"ok": False, "error": "Binary file is not supported as a text document."}
+        text = raw_bytes.decode("utf-8", errors="replace").strip()
+
+    if not text:
+        return {"ok": False, "error": "No readable text found in document (scanned PDFs can be pasted as screenshots instead)."}
+    truncated = len(text) > MAX_DOC_CHARS
+    if truncated:
+        text = text[:MAX_DOC_CHARS] + f"\n\n... [document truncated at {MAX_DOC_CHARS} chars]"
+    return {"ok": True, "filename": Path(filename).name, "text": text, "chars": len(text), "truncated": truncated}
 
 
 def read_workspace_agents_md(workspace_str: str) -> dict:
@@ -374,8 +446,17 @@ details.think pre{margin-top:6px;padding:8px 12px;border-left:2px solid #2b3550;
 .cbox:focus-within{border-color:var(--accent)}
 textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;resize:none;outline:none;min-height:40px;max-height:180px;line-height:1.5;user-select:text;-webkit-user-select:text}
 .cbar{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.img-prev{display:flex;gap:8px;flex-wrap:wrap}
+.img-prev{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .img-prev img{height:52px;border-radius:6px;border:1px solid var(--border2);cursor:pointer}
+.doc-pill{display:inline-flex;align-items:center;gap:6px;background:#161c2b;border:1px solid var(--border2);color:#cbd5e1;padding:4px 9px;border-radius:7px;font-size:11.5px;cursor:pointer}
+.doc-pill:hover{border-color:var(--err);color:#fff}
+.u-docs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.u-doc{display:inline-flex;align-items:center;gap:5px;background:#111624;border:1px solid var(--border2);color:#a5b4fc;padding:3px 8px;border-radius:6px;font-size:11.5px;font-family:'JetBrains Mono',monospace}
+.approve-bar{background:#161926;border:1px solid rgba(245,158,11,.5);border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.approve-bar code{display:block;background:#090c12;border:1px solid var(--border2);padding:6px 9px;border-radius:6px;color:#fcd34d;font-family:'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all}
+.approve-acts{display:flex;gap:8px;align-items:center}
+.pack-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px}
+.pack-row:last-child{border-bottom:none}
 .send{background:var(--accent);color:#fff;border:none;padding:7px 16px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
 .send:hover{background:var(--accent2)}
 .send:disabled{opacity:.5;cursor:default}
@@ -480,7 +561,14 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">Plan → Build → Review</button>
           </div>
         </div>
-        <span style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context with its own Thinking &amp; Temp</span>
+        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
+          <span style="color:#a5b4fc;font-weight:600">Shell Guard</span>
+          <div class="seg" title="Ask before running shell commands in Agent Mode">
+            <button onclick="setCmdApproval('smart')" id="ca_smart">Smart</button>
+            <button onclick="setCmdApproval('always')" id="ca_always">Always Ask</button>
+            <button onclick="setCmdApproval('off')" id="ca_off">Auto-Run</button>
+          </div>
+        </div>
       </div>
       <div class="pipe-grid" id="pipeGrid" style="display:none">
         <div class="pipe-card">
@@ -519,7 +607,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           <textarea id="prompt" placeholder="Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
           <div class="cbar">
             <div style="display:flex;gap:8px;align-items:center">
-              <label class="pill-btn" style="cursor:pointer"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*" hidden onchange="attachImage(event)"></label>
+              <label class="pill-btn" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
             </div>
             <div style="display:flex;gap:8px">
               <button class="pill-btn" id="stopBtn" onclick="stopGen()" style="display:none">Stop</button>
@@ -578,6 +666,16 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           <p style="font-size:12.5px">Streams live task speeds from your active preset (<b id="benchModel">qwen4-128k</b>) and records results to your local leaderboard.</p>
           <pre id="benchOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:210px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
           <div id="benchBoard"></div>
+        </div>
+
+        <div class="center-card" style="margin:0;width:100%">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <h2>Krater Model Packs (.basalt)</h2>
+            <button class="pill-btn" onclick="loadModelPacks()">Refresh</button>
+          </div>
+          <p style="font-size:12.5px">Download &amp; splice official high-speed Krater packs via <code>krater/models.py</code>. Restart Krater after installing a new pack to load its presets.</p>
+          <div id="modelPackList"></div>
+          <pre id="packOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:180px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
         </div>
 
         <div class="center-card" style="margin:0;width:100%">
@@ -672,6 +770,8 @@ let agentTools = [];
 let webSearchTool = null;
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
+let pendingDocs = [];
+let cmdApproval = localStorage.getItem("krater_cmd_approval") || "smart";
 let abortCtrl = null;
 let renamingId = null;
 let diskSyncTimer = null;
@@ -737,6 +837,28 @@ function lbSaveImage(){
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400)}
 window.toast = toast;
 function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
+function setCmdApproval(mode){
+  cmdApproval = mode;
+  localStorage.setItem("krater_cmd_approval", mode);
+  ["smart", "always", "off"].forEach(k => {
+    const el = document.getElementById("ca_" + k);
+    if(el) el.classList.toggle("on", k === mode);
+  });
+}
+function isRiskyCommand(cmd){
+  return /(^|[\s;&|])(rm\s|sudo\s|git\s+(reset|clean|push|checkout\s+--)|chmod\s|chown\s|mv\s|dd\s|mkfs|kill|pkill|systemctl\s+(stop|disable|restart)|curl\s.*\|\s*(ba)?sh|wget\s.*\|\s*(ba)?sh)/i.test(cmd || "");
+}
+function askCommandApproval(aiCard, cmd){
+  return new Promise(resolve => {
+    const slot = aiCard?.querySelector(".status-slot");
+    if(!slot){ resolve(true); return; }
+    slot.innerHTML = `<div class="approve-bar"><div style="color:#fcd34d;font-weight:600">Approve shell command?</div><code>${esc(cmd)}</code><div class="approve-acts"><button class="send" id="apprAllow" style="padding:5px 12px">Allow</button><button class="pill-btn" id="apprDeny" style="padding:5px 12px">Deny</button></div></div>`;
+    const cleanup = (val) => { slot.innerHTML = ""; resolve(val); };
+    slot.querySelector("#apprAllow").onclick = () => cleanup(true);
+    slot.querySelector("#apprDeny").onclick = () => cleanup(false);
+    if(autoScroll) messagesEl.scrollTop = messagesEl.scrollHeight;
+  });
+}
 function syncCfgBtnState(){
   const hidden = document.getElementById("cfgBar").classList.contains("hidden");
   const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single";
@@ -1306,7 +1428,7 @@ const IC_EDIT = `<svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
   const roleBadge = m.agentRole ? `<span class="role-tag ${esc(m.agentRoleClass||"")}">${esc(m.agentRole)}</span>` : "";
-  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">${IC_COPY}Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">${IC_RETRY}Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">${IC_FORK}Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">${IC_UP}</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">${IC_DOWN}</button></div>`;
+  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">${IC_COPY}Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">${IC_RETRY}Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">${IC_FORK}Fork</button><button class="act-btn btn-revert" style="display:none" onclick="revertTurnEdits(${idx})" title="Revert all file edits made in this turn">${IC_RETRY}Revert Edits</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">${IC_UP}</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">${IC_DOWN}</button></div>`;
   patchAiCard(d, m);
   return d;
 }
@@ -1383,6 +1505,16 @@ function patchAiCard(d, m){
   const acts=d.querySelector(".mactions");
   if(acts){
     acts.style.display=m.live?"none":"flex";
+    const revBtn = acts.querySelector(".btn-revert");
+    if(revBtn){
+      const hasBackups = !!(m.fileBackups && m.fileBackups.length && !m.reverted);
+      revBtn.style.display = hasBackups ? "inline-flex" : "none";
+      if(m.reverted){
+        revBtn.style.display = "inline-flex";
+        revBtn.disabled = true;
+        revBtn.textContent = "Reverted";
+      }
+    }
     acts.querySelector(".btn-good").classList.toggle("good", m.rating==="good");
     acts.querySelector(".btn-bad").classList.toggle("bad", m.rating==="bad");
   }
@@ -1426,6 +1558,15 @@ function renderMsgs(){
         im.oncontextmenu=(e)=>{e.preventDefault();openLightbox(src)};
         d.appendChild(im);
       });
+      if(m.docs?.length){
+        const dr=document.createElement("div");dr.className="u-docs";
+        m.docs.forEach(doc=>{
+          const sp=document.createElement("span");sp.className="u-doc";
+          sp.textContent=`${doc.filename} (${Math.max(1, Math.round((doc.chars||doc.text.length)/1000))}K)`;
+          dr.appendChild(sp);
+        });
+        d.appendChild(dr);
+      }
       const ua=document.createElement("div");ua.className="uacts";
       ua.innerHTML=`<button class="act-btn" onclick="editUserMsg(${idx})" title="Edit and resend from here">${IC_EDIT}Edit</button><button class="act-btn" onclick="copyMsg(${idx})" title="Copy prompt">${IC_COPY}Copy</button>`;
       wrap.appendChild(d);
@@ -1438,8 +1579,39 @@ function renderMsgs(){
   el.scrollTop=el.scrollHeight;
 }
 
-function attachImage(e){
-  for(const f of e.target.files){const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs()};r.readAsDataURL(f)}
+async function handleFileUpload(file){
+  if(!file) return;
+  if(file.type.startsWith("image/")){
+    const r=new FileReader();
+    r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs();toast("Image attached!")};
+    r.readAsDataURL(file);
+    return;
+  }
+  const r=new FileReader();
+  r.onload=async ()=>{
+    try{
+      toast(`Reading ${file.name}...`);
+      const res = await apiFetch("/api/extract-doc", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({filename: file.name, data_b64: r.result}),
+      });
+      const d = await res.json();
+      if(d.ok){
+        pendingDocs.push({filename: d.filename, text: d.text, chars: d.chars});
+        renderPendingImgs();
+        toast(`Attached ${d.filename} (${Math.max(1, Math.round(d.chars/1000))}K chars)`);
+      } else {
+        toast(d.error || `Could not read ${file.name}`);
+      }
+    }catch(err){
+      toast("Attach failed: " + err.message);
+    }
+  };
+  r.readAsDataURL(file);
+}
+function attachFiles(e){
+  for(const f of (e.target.files || [])) handleFileUpload(f);
   e.target.value="";
 }
 window.kraterAttachImage = function(dataUrl){
@@ -1452,15 +1624,18 @@ const chatPaneEl = document.getElementById("paneChat");
 chatPaneEl.addEventListener("dragover", e => { e.preventDefault(); });
 chatPaneEl.addEventListener("drop", e => {
   e.preventDefault();
-  for(const f of (e.dataTransfer?.files || [])){
-    if(f.type.startsWith("image/")){
-      const r=new FileReader();r.onload=()=>{pendingImgs.push(r.result);renderPendingImgs();toast("Image attached!")};r.readAsDataURL(f);
-    }
-  }
+  for(const f of (e.dataTransfer?.files || [])) handleFileUpload(f);
 });
 function renderPendingImgs(){
   const el=document.getElementById("imgPrev");el.innerHTML="";
   pendingImgs.forEach((src,idx)=>{const im=document.createElement("img");im.src=src;im.title="Click to remove";im.onclick=()=>{pendingImgs.splice(idx,1);renderPendingImgs()};el.appendChild(im)});
+  pendingDocs.forEach((doc,idx)=>{
+    const pill=document.createElement("span");pill.className="doc-pill";
+    pill.title="Click to remove attached document";
+    pill.textContent=`${doc.filename} (${Math.max(1, Math.round(doc.chars/1000))}K) ×`;
+    pill.onclick=()=>{pendingDocs.splice(idx,1);renderPendingImgs()};
+    el.appendChild(pill);
+  });
 }
 const promptEl = document.getElementById("prompt");
 promptEl.addEventListener("input", ()=>{promptEl.style.height="40px";promptEl.style.height=Math.min(promptEl.scrollHeight,180)+"px"});
@@ -1474,7 +1649,7 @@ function stopGen(){if(abortCtrl){abortCtrl.abort();abortCtrl=null}}
 
 async function sendMsg(){
   const text=promptEl.value.trim();
-  if(!text&&!pendingImgs.length) return;
+  if(!text&&!pendingImgs.length&&!pendingDocs.length) return;
   // "Send Now": if already streaming, abort the current response cleanly and immediately send the new prompt
   if(abortCtrl){
     abortCtrl.abort();
@@ -1482,9 +1657,9 @@ async function sendMsg(){
     await new Promise(r=>setTimeout(r,40));
   }
   const c=getCur();
-  if(!c.messages.length) c.title=(text||"Image chat").slice(0,38);
-  c.messages.push({role:"user",text,images:[...pendingImgs]});
-  promptEl.value="";promptEl.style.height="40px";pendingImgs=[];renderPendingImgs();
+  if(!c.messages.length) c.title=(text||(pendingDocs[0]?.filename)||"Image chat").slice(0,38);
+  c.messages.push({role:"user",text,images:[...pendingImgs],docs:[...pendingDocs]});
+  promptEl.value="";promptEl.style.height="40px";pendingImgs=[];pendingDocs=[];renderPendingImgs();
   await runGeneration(c);
 }
 
@@ -1671,14 +1846,17 @@ async function runSingleTurn(c, opts){
       apiMsgs.push({role: "system", content: customSysPrompt.trim()});
     }
     c.messages.slice(0,-1).forEach(m=>{
+      const docPrefix = (m.role==="user" && m.docs?.length)
+        ? m.docs.map(d => `[Attached document: ${d.filename}]\n${d.text}\n[End of ${d.filename}]`).join("\n\n") + "\n\n"
+        : "";
       if(m.role==="user"&&m.images?.length){
-        apiMsgs.push({role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
+        apiMsgs.push({role:"user",content:[{type:"text",text:docPrefix + (m.text||"Describe this image.")},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
       } else if(m.role==="assistant" && m.toolLogs?.length){
         const logSummary = m.toolLogs.slice(-40).map(t => `- ${t.summary}`).join("\n");
         const combined = (m.text || "").trim() + `\n\n[Completed tool actions in this turn:\n${logSummary}\n]`;
         apiMsgs.push({role:"assistant", content: combined.trim()});
       } else {
-        apiMsgs.push({role:m.role,content:m.text||""});
+        apiMsgs.push({role:m.role,content:docPrefix + (m.text||"")});
       }
     });
   }
@@ -1831,6 +2009,21 @@ async function runSingleTurn(c, opts){
           aiMsg.text += `\n\n⚠️ *Stopped runaway loop: agent repeated \`${tc.function.name}\` 3× with identical arguments.*`;
           break;
         }
+        // Interactive Shell Command Approval (Always Ask or Smart Guard for destructive commands)
+        if(tc.function.name === "run_command"){
+          const cmdStr = String(parsedArgs.command || "");
+          const needsApproval = cmdApproval === "always" || (cmdApproval === "smart" && isRiskyCommand(cmdStr));
+          if(needsApproval){
+            const allowed = await askCommandApproval(aiCard, cmdStr);
+            if(!allowed){
+              const deniedEntry = {name:tc.function.name, summary:`Denied \`${cmdStr.slice(0,44)}\``, output:"Command denied by user.", diff:"", ok:false, running:false};
+              aiMsg.toolLogs.push(deniedEntry);
+              schedulePatch();
+              apiMsgs.push({role:"tool", tool_call_id:tc.id, content:"Error: user denied execution of this shell command. Choose a safer approach or ask the user."});
+              continue;
+            }
+          }
+        }
         const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", diff:"", ok:true, running:true};
         aiMsg.toolLogs.push(logEntry);
         aiMsg.status=`Agent step ${step+1}: ${tc.function.name}...`;
@@ -1853,6 +2046,14 @@ async function runSingleTurn(c, opts){
         logEntry.output = tj.output || "";
         logEntry.diff = tj.diff || "";
         logEntry.running = false;
+        // Record first snapshot per file in this turn so 1-click Revert Edits restores exact pre-turn state
+        if(tj.ok && tj.backup && tj.backup.path){
+          if(!aiMsg.fileBackups) aiMsg.fileBackups = [];
+          aiMsg.workspaceAtRun = workspaceDir;
+          if(!aiMsg.fileBackups.some(b => b.path === tj.backup.path)){
+            aiMsg.fileBackups.push(tj.backup);
+          }
+        }
         schedulePatch();
 
         const toolContent = tj.diff ? `${tj.output || ""}\n${tj.diff}` : (tj.output || "");
@@ -2044,6 +2245,87 @@ async function runBenchmark(mode){
   }
 }
 
+async function revertTurnEdits(idx){
+  const c = chats.find(x => x.id === curId);
+  if(!c || !c.messages[idx]) return;
+  const m = c.messages[idx];
+  const ws = m.workspaceAtRun || workspaceDir;
+  if(!m.fileBackups?.length){ toast("No file edits to revert"); return; }
+  try{
+    const r = await apiFetch("/api/revert", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({workspace: ws, backups: m.fileBackups}),
+    });
+    const d = await r.json();
+    if(d.ok){
+      m.reverted = true;
+      saveChats();renderMsgs();
+      toast(`Reverted ${d.restored.length} file(s)!`);
+    } else {
+      toast(d.error || "Could not revert edits");
+    }
+  }catch(err){
+    toast("Revert failed: " + err.message);
+  }
+}
+
+async function loadModelPacks(){
+  const el = document.getElementById("modelPackList");
+  if(!el) return;
+  try{
+    const r = await apiFetch("/api/model-packs");
+    if(!r.ok) return;
+    const d = await r.json();
+    el.innerHTML = (d.packs || []).map(p => {
+      const st = p.installed
+        ? `<span style="color:var(--ok);font-weight:600;font-size:11.5px">Installed</span>`
+        : `<button class="pill-btn" onclick="installModelPack('${esc(p.id)}')">Install (${esc(p.size)})</button>`;
+      return `<div class="pack-row"><div><b>${esc(p.name)}</b> <span style="color:var(--dim)">· ${esc(p.size)}</span><div style="color:var(--muted);font-size:11.5px;margin-top:2px">${esc(p.note)}</div></div><div>${st}</div></div>`;
+    }).join("");
+  }catch(_){}
+}
+
+async function installModelPack(packId){
+  const out = document.getElementById("packOut");
+  if(!out) return;
+  out.style.display = "block";
+  out.textContent = `Installing ${packId} via krater/models.py...\n`;
+  toast(`Starting download for ${packId}...`);
+  try{
+    const r = await apiFetch("/api/model-install", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pack: packId}),
+    });
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "", doneEv = null;
+    while(true){
+      const {value, done} = await reader.read();
+      if(done) break;
+      buf += dec.decode(value, {stream: true});
+      const lines = buf.split("\n"); buf = lines.pop() || "";
+      for(const ln of lines){
+        if(!ln.startsWith("data: ")) continue;
+        const ev = JSON.parse(ln.slice(6));
+        if(ev.line !== undefined){
+          out.textContent += ev.line + "\n";
+          out.scrollTop = out.scrollHeight;
+        }
+        if(ev.done) doneEv = ev;
+      }
+    }
+    if(doneEv?.ok){
+      toast(`Installed ${packId}! Click 'Restart Services' to load its presets.`);
+      loadModelPacks();
+    } else {
+      toast(`Install failed for ${packId} — see log`);
+    }
+  }catch(err){
+    out.textContent += "\nError: " + err.message;
+  }
+}
+
 async function loadTools(){
   try{
     const r=await apiFetch("/api/tools");
@@ -2054,12 +2336,13 @@ document.getElementById("wsInput").value = workspaceDir;
 document.getElementById("sysPromptInput").value = customSysPrompt;
 syncThinkBtn();
 setTemp(samplingTemp);
+setCmdApproval(cmdApproval);
 renderPipelineUi();
 renderStepBtn();
 renderSearx();
 renderBenchBoard();
 setMode(appMode);
-renderPresets();loadModels();loadTools();renderHist();renderMsgs();initChatsFromDisk();refreshWorkspaceAgentsMd();pollStatus();setInterval(pollStatus,2500);
+renderPresets();loadModels();loadModelPacks();loadTools();renderHist();renderMsgs();initChatsFromDisk();refreshWorkspaceAgentsMd();pollStatus();setInterval(pollStatus,2500);
 </script>
 </body></html>
 """
@@ -2164,6 +2447,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"models": ids})
             except Exception:
                 self._send_json({"models": []})
+        elif self.path == "/api/model-packs":
+            if not self._check_csrf():
+                return
+            self._send_json({"packs": get_model_packs_status()})
         else:
             self.send_error(404)
 
@@ -2334,6 +2621,82 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(result)
             except Exception as exc:
                 self._send_json({"ok": False, "summary": "tool error", "output": str(exc)}, 400)
+        elif parsed.path == "/api/revert":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 16 * 1024 * 1024:
+                self._send_json({"ok": False, "error": "invalid revert payload"}, 413)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                ws = str(req_data.get("workspace", ""))
+                backups = req_data.get("backups") or []
+                self._send_json(revert_backups(ws, backups))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+        elif parsed.path == "/api/extract-doc":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 24 * 1024 * 1024:
+                self._send_json({"ok": False, "error": "document exceeds 24 MiB cap"}, 413)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                fname = str(req_data.get("filename", "document.txt"))
+                b64 = str(req_data.get("data_b64", ""))
+                if "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                raw = base64.b64decode(b64)
+                self._send_json(extract_document_text(fname, raw))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+        elif parsed.path == "/api/model-install":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 2048:
+                self._send_json({"ok": False, "error": "invalid payload"}, 400)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                pack = str(req_data.get("pack", "")).strip()
+                valid_packs = {p["id"] for p in MODEL_PACK_CATALOG}
+                if pack not in valid_packs:
+                    self._send_json({"ok": False, "error": f"unknown model pack: {pack}"}, 400)
+                    return
+                repo_root = HERE.parent.parent
+                venv_py = repo_root / ".venv/bin/python"
+                py_bin = str(venv_py) if venv_py.exists() else sys.executable
+                cmd = [py_bin, "-u", str(repo_root / "krater/models.py"), pack]
+                env = dict(os.environ, PYTHONUNBUFFERED="1")
+                self.send_response(200)
+                self._add_security_headers()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(repo_root),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    env=env,
+                    start_new_session=True,
+                )
+                try:
+                    assert proc.stdout is not None
+                    for raw_ln in proc.stdout:
+                        ln = raw_ln.rstrip("\r\n")
+                        self.wfile.write(f"data: {json.dumps({'line': ln})}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                    proc.wait(timeout=30)
+                except (BrokenPipeError, ConnectionResetError):
+                    try:
+                        os.killpg(proc.pid, 15)
+                    except OSError:
+                        pass
+                    return
+                self.wfile.write(f"data: {json.dumps({'done': True, 'ok': proc.returncode == 0, 'packs': get_model_packs_status()})}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
         elif parsed.path == "/api/feedback":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 65536:
