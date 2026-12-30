@@ -837,7 +837,8 @@ async function runGeneration(c){
     }
   }, 250);
 
-  const MAX_STEPS = isAgent ? 30 : 1;
+  const MAX_STEPS = isAgent ? 80 : 1;
+  let hitStepLimit = false;
   try{
     for(let step=0; step<MAX_STEPS; step++){
       const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
@@ -932,6 +933,10 @@ async function runGeneration(c){
       }
       aiMsg.status = `Thinking (step ${step+2})...`;
       schedulePatch();
+      if(step === MAX_STEPS - 1) hitStepLimit = true;
+    }
+    if(hitStepLimit){
+      aiMsg.text += `\n\n*(Reached ${MAX_STEPS}-step safety limit — send **Continue** to keep going!)*`;
     }
 
     if(tFirst){
