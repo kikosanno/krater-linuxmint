@@ -13,8 +13,12 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sys
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from agent_tools import TOOL_SCHEMAS, execute_tool
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("KRATER_STUDIO_PORT", "8090"))
 KRATER_HOST = "127.0.0.1"
@@ -136,6 +140,20 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .pill-btn{background:#161b29;border:1px solid var(--border2);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .pill-btn:hover{border-color:var(--accent);color:#fff}
 .pill-btn.on{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
+.seg{display:inline-flex;background:#131722;border:1px solid var(--border2);border-radius:8px;padding:2px;gap:2px}
+.seg button{background:transparent;border:none;color:var(--muted);padding:3px 11px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+.wsbar{background:#0c0f17;border-bottom:1px solid var(--border);padding:6px 16px;display:flex;align-items:center;gap:8px;font-size:12px;flex-shrink:0}
+.wsbar.hidden{display:none}
+.ws-in{flex:1;background:#131722;border:1px solid var(--border2);color:#e5e7eb;padding:5px 10px;border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;user-select:text;-webkit-user-select:text}
+.ws-in:focus{border-color:var(--accent)}
+.tools-slot{display:flex;flex-direction:column;gap:6px}
+details.tpill{background:#0d111b;border:1px solid #232b40;border-radius:9px;padding:6px 11px;font-size:12px;color:var(--muted)}
+details.tpill.ok{border-color:#1f3a36}
+details.tpill.err{border-color:#4c2128}
+details.tpill summary{cursor:pointer;font-weight:600;color:#cbd5e1;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;user-select:none;-webkit-user-select:none}
+details.tpill summary::-webkit-details-marker{display:none}
+details.tpill pre{margin-top:7px;padding-top:7px;border-top:1px solid #1b2233;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:260px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
 
 .pane{flex:1;display:flex;flex-direction:column;min-height:0}
 .pane.hidden{display:none}
@@ -257,9 +275,18 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
         <span id="subModel" style="color:#a5b4fc;font-weight:600">qwen4-128k</span>
       </div>
       <div class="sub-right">
+        <div class="seg" title="Switch between Chat and Native Local Coding Agent">
+          <button id="modeChat" class="on" onclick="setMode('chat')">Chat</button>
+          <button id="modeAgent" onclick="setMode('agent')">⚡ Agent</button>
+        </div>
         <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()">Thinking: On</button>
-        <button class="pill-btn" onclick="openAgentWindow()">OpenCode ↗</button>
+        <button class="pill-btn" onclick="openAgentWindow()" title="Optional external OpenCode window">OpenCode ↗</button>
       </div>
+    </div>
+    <div class="wsbar hidden" id="wsBar">
+      <span style="color:#a5b4fc;font-weight:600;white-space:nowrap">📁 Workspace:</span>
+      <input class="ws-in" id="wsInput" placeholder="/path/to/your/project (e.g. ~/pengvin-review)" oninput="saveWorkspace(this.value)">
+      <button class="pill-btn" onclick="pickWorkspace()">Browse...</button>
     </div>
 
     <!-- Chatbox View -->
@@ -355,6 +382,9 @@ chats.forEach(c => (c.messages || []).forEach(m => {
 }));
 let curId = chats[0]?.id || null;
 let curModel = localStorage.getItem("krater_model") || "qwen4-128k";
+let appMode = localStorage.getItem("krater_mode") || "chat";
+let workspaceDir = localStorage.getItem("krater_workspace") || "";
+let agentTools = [];
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
 let abortCtrl = null;
@@ -426,6 +456,31 @@ function toggleThink(){
   b.textContent=thinkingOn?"Thinking: On":"Thinking: Off";
   b.classList.toggle("on",thinkingOn);
 }
+function setMode(m){
+  appMode = m;
+  localStorage.setItem("krater_mode", m);
+  document.getElementById("modeChat").classList.toggle("on", m==="chat");
+  document.getElementById("modeAgent").classList.toggle("on", m==="agent");
+  document.getElementById("wsBar").classList.toggle("hidden", m!=="agent");
+  document.getElementById("subTitle").textContent = m==="agent" ? "Local Coding Agent" : "Chatbox";
+  promptEl.placeholder = m==="agent"
+    ? "Give the local agent a coding task in your workspace... (reads/edits files & runs build/tests)"
+    : "Message local LLM... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)";
+}
+function saveWorkspace(v){workspaceDir = v.trim(); localStorage.setItem("krater_workspace", workspaceDir);}
+function pickWorkspace(){
+  if(window.webkit?.messageHandlers?.kraterFolder){
+    window.webkit.messageHandlers.kraterFolder.postMessage("pick");
+  } else {
+    const p = prompt("Enter absolute workspace folder path:", workspaceDir);
+    if(p !== null) window.kraterSetWorkspace(p);
+  }
+}
+window.kraterSetWorkspace = function(folder){
+  document.getElementById("wsInput").value = folder;
+  saveWorkspace(folder);
+  toast("Workspace set: " + folder);
+};
 function switchView(v){
   ["chat","agent","hw"].forEach(k=>{
     document.getElementById("pane"+k[0].toUpperCase()+k.slice(1)).classList.toggle("hidden",k!==v);
@@ -592,15 +647,23 @@ function renderHist(){
 
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
-  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyReply(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
+  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyReply(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
   patchAiCard(d, m);
   return d;
+}
+function toolIcon(name){
+  if(name==="list_files") return "📂";
+  if(name==="search_files") return "🔎";
+  if(name==="read_file") return "📖";
+  if(name==="write_file" || name==="edit_file") return "✏️";
+  if(name==="run_command") return "⚡";
+  return "🔧";
 }
 function patchAiCard(d, m){
   d.querySelector(".speed").textContent=m.meta||"";
   const st=d.querySelector(".status-slot");
-  if(m.live && !m.thinking && !m.text){
-    st.innerHTML=`<div class="status-pill"><span class="pdot"></span>${esc(m.status||"Loading model into VRAM...")}</div>`;
+  if(m.live && m.status){
+    st.innerHTML=`<div class="status-pill"><span class="pdot"></span>${esc(m.status)}</div>`;
   } else {
     st.innerHTML="";
   }
@@ -613,6 +676,24 @@ function patchAiCard(d, m){
     if(!m.live && !det.dataset.userToggled) det.open=false;
   } else {
     det.style.display="none";
+  }
+  const tslot=d.querySelector(".tools-slot");
+  if(m.toolLogs && m.toolLogs.length){
+    if(tslot.childElementCount !== m.toolLogs.length){
+      tslot.innerHTML = m.toolLogs.map(t =>
+        `<details class="tpill ${t.ok===false?'err':'ok'}"><summary><span>${toolIcon(t.name)} ${esc(t.summary)}</span><span style="font-size:10.5px;color:${t.ok===false?'#fca5a5':'#34d399'}">${t.running?'running...':(t.ok===false?'error':'done')}</span></summary><pre>${esc(t.output||"")}</pre></details>`
+      ).join("");
+    } else {
+      const last = m.toolLogs[m.toolLogs.length - 1];
+      const lastEl = tslot.lastElementChild;
+      if(lastEl){
+        lastEl.className = "tpill " + (last.ok===false ? "err" : "ok");
+        lastEl.querySelector("summary").innerHTML = `<span>${toolIcon(last.name)} ${esc(last.summary)}</span><span style="font-size:10.5px;color:${last.ok===false?'#fca5a5':'#34d399'}">${last.running?'running...':(last.ok===false?'error':'done')}</span>`;
+        lastEl.querySelector("pre").textContent = last.output || "";
+      }
+    }
+  } else {
+    tslot.innerHTML = "";
   }
   const body=d.querySelector(".abody");
   body.innerHTML=m.text?renderMd(m.text):"";
@@ -699,7 +780,12 @@ async function sendMsg(){
 }
 
 async function runGeneration(c){
-  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,rating:null};
+  const isAgent = (appMode === "agent");
+  if(isAgent && !workspaceDir){
+    toast("Set a Workspace folder first to use Agent Mode!");
+    return;
+  }
+  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,rating:null,toolLogs:[]};
   c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
   const msgsEl=document.getElementById("messages");
   const aiCard=msgsEl.lastElementChild;
@@ -721,21 +807,27 @@ async function runGeneration(c){
     });
   };
 
-  const apiMsgs=c.messages.slice(0,-1).map(m=>{
+  const apiMsgs=[];
+  if(isAgent){
+    apiMsgs.push({
+      role: "system",
+      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.`
+    });
+  }
+  c.messages.slice(0,-1).forEach(m=>{
     if(m.role==="user"&&m.images?.length){
-      return {role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]};
+      apiMsgs.push({role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
+    } else {
+      apiMsgs.push({role:m.role,content:m.text||""});
     }
-    return {role:m.role,content:m.text};
   });
-  const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
-  if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
 
   const myCtrl=new AbortController();
   abortCtrl=myCtrl;
   document.getElementById("stopBtn").style.display="inline-block";
   document.getElementById("sendBtn").textContent="Send Now ↵";
   const t0=performance.now();
-  let tFirst=null, tLast=null, tThinkStart=null, tokCount=0, chunkCount=0;
+  let tFirst=null, tThinkStart=null, totalToks=0, totalGenMs=0;
 
   const waitTimer = setInterval(()=>{
     if(!tFirst && aiMsg.live){
@@ -745,57 +837,114 @@ async function runGeneration(c){
     }
   }, 250);
 
+  const MAX_STEPS = isAgent ? 30 : 1;
   try{
-    const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:myCtrl.signal});
-    if(!res.ok) throw new Error("HTTP "+res.status);
-    const reader=res.body.getReader(), dec=new TextDecoder();
-    let buf="";
-    while(true){
-      const {value,done}=await reader.read();if(done) break;
-      buf+=dec.decode(value,{stream:true});
-      const lines=buf.split("\n");buf=lines.pop()||"";
-      for(const line of lines){
-        if(!line.startsWith("data: {")) continue;
-        const j=JSON.parse(line.slice(6));
-        if(j.usage?.completion_tokens) tokCount=j.usage.completion_tokens;
-        const d=j.choices?.[0]?.delta;
-        if(d){
-          const rc=d.reasoning_content||d.reasoning||"";
-          const ct=d.content||"";
-          if(rc||ct){
-            const now=performance.now();
-            if(!tFirst) tFirst=now;
-            tLast=now;
-            chunkCount++;
-            if(rc){
-              if(!tThinkStart) tThinkStart=now;
-              aiMsg.thinking+=rc;
-              aiMsg.thinkSec=((now-tThinkStart)/1000).toFixed(1);
+    for(let step=0; step<MAX_STEPS; step++){
+      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
+      if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
+      if(isAgent && agentTools.length) body.tools = agentTools;
+
+      const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:myCtrl.signal});
+      if(!res.ok) throw new Error("HTTP "+res.status);
+      const reader=res.body.getReader(), dec=new TextDecoder();
+      let buf="", stepText="", stepToks=0, stepChunks=0, stepFirst=null, stepLast=null;
+      const tcMap={};
+
+      while(true){
+        const {value,done}=await reader.read();if(done) break;
+        buf+=dec.decode(value,{stream:true});
+        const lines=buf.split("\n");buf=lines.pop()||"";
+        for(const line of lines){
+          if(!line.startsWith("data: {")) continue;
+          const j=JSON.parse(line.slice(6));
+          if(j.usage?.completion_tokens) stepToks=j.usage.completion_tokens;
+          const d=j.choices?.[0]?.delta;
+          if(d){
+            const rc=d.reasoning_content||d.reasoning||"";
+            const ct=d.content||"";
+            if(rc||ct){
+              const now=performance.now();
+              if(!tFirst) tFirst=now;
+              if(!stepFirst) stepFirst=now;
+              stepLast=now; stepChunks++; aiMsg.status="";
+              if(rc){
+                if(!tThinkStart) tThinkStart=now;
+                aiMsg.thinking+=rc;
+                aiMsg.thinkSec=((now-tThinkStart)/1000).toFixed(1);
+              }
+              if(ct){stepText+=ct; aiMsg.text+=ct;}
+              const dt=Math.max((now-stepFirst)/1000,0.05);
+              const ttft=((tFirst-t0)/1000).toFixed(2);
+              const tps=((stepToks||stepChunks)/dt).toFixed(0);
+              aiMsg.meta=`⚡ ${tps} tok/s · TTFT ${ttft}s`;
+              document.getElementById("fSpeed").textContent=`${tps} tok/s`;
+              document.getElementById("fSpeed").style.color="var(--ok)";
+              schedulePatch();
             }
-            if(ct) aiMsg.text+=ct;
-            const dt=Math.max((now-tFirst)/1000,0.05);
-            const ttft=((tFirst-t0)/1000).toFixed(2);
-            const estToks=tokCount||chunkCount;
-            const tps=(estToks/dt).toFixed(0);
-            aiMsg.meta=`⚡ ${tps} tok/s · TTFT ${ttft}s`;
-            document.getElementById("fSpeed").textContent=`${tps} tok/s`;
-            document.getElementById("fSpeed").style.color="var(--ok)";
-            schedulePatch();
+            if(d.tool_calls){
+              const now=performance.now();
+              if(!tFirst) tFirst=now;
+              if(!stepFirst) stepFirst=now;
+              stepLast=now;
+              for(const tc of d.tool_calls){
+                const idx=tc.index ?? 0;
+                if(!tcMap[idx]) tcMap[idx]={id:tc.id||("call_"+step+"_"+idx),type:"function",function:{name:"",arguments:""}};
+                if(tc.id) tcMap[idx].id=tc.id;
+                if(tc.function?.name) tcMap[idx].function.name+=tc.function.name;
+                if(tc.function?.arguments) tcMap[idx].function.arguments+=tc.function.arguments;
+              }
+            }
           }
         }
       }
+      const stepFinalToks = stepToks || stepChunks;
+      totalToks += stepFinalToks;
+      if(stepFirst) totalGenMs += Math.max((stepLast||performance.now())-stepFirst, 10);
+
+      const calls = Object.keys(tcMap).sort((a,b)=>Number(a)-Number(b)).map(k=>tcMap[k]).filter(x=>x.function.name);
+      if(!calls.length) break;
+
+      apiMsgs.push({role:"assistant", content:stepText || null, tool_calls:calls});
+      if(stepText && !aiMsg.text.endsWith("\n")) aiMsg.text += "\n\n";
+
+      for(const tc of calls){
+        let parsedArgs={};
+        try{parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};}catch(_){}
+        const logEntry={name:tc.function.name, summary:`Running ${tc.function.name}...`, output:"", ok:true, running:true};
+        aiMsg.toolLogs.push(logEntry);
+        aiMsg.status=`Agent step ${step+1}: ${tc.function.name}...`;
+        schedulePatch();
+
+        const tr = await apiFetch("/api/tool", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({workspace: workspaceDir, name: tc.function.name, arguments: parsedArgs}),
+          signal: myCtrl.signal,
+        });
+        const tj = await tr.json();
+        logEntry.ok = !!tj.ok;
+        logEntry.summary = tj.summary || tc.function.name;
+        logEntry.output = tj.output || "";
+        logEntry.running = false;
+        schedulePatch();
+
+        apiMsgs.push({role:"tool", tool_call_id:tc.id, content:tj.output || ""});
+      }
+      aiMsg.status = `Thinking (step ${step+2})...`;
+      schedulePatch();
     }
+
     if(tFirst){
-      const dt=Math.max(((tLast||performance.now())-tFirst)/1000,0.02);
+      const dt=Math.max(totalGenMs/1000,0.02);
       const ttft=((tFirst-t0)/1000).toFixed(2);
-      const finalToks=tokCount||chunkCount;
-      const tps=finalToks>1?((finalToks-1)/dt).toFixed(1):(finalToks/dt).toFixed(1);
-      aiMsg.meta=`⚡ ${tps} tok/s · ${finalToks} tok · TTFT ${ttft}s`;
+      const tps=totalToks>1?((totalToks-1)/dt).toFixed(1):(totalToks/dt).toFixed(1);
+      const stepNote = aiMsg.toolLogs.length ? ` · ${aiMsg.toolLogs.length} tools` : "";
+      aiMsg.meta=`⚡ ${tps} tok/s · ${totalToks} tok${stepNote} · TTFT ${ttft}s`;
       document.getElementById("fSpeed").textContent=`${tps} tok/s`;
       document.getElementById("fSpeed").style.color="var(--ok)";
     }
   }catch(err){
-    if(err.name==="AbortError"){if(!aiMsg.text && !aiMsg.thinking) aiMsg.meta="Stopped"}
+    if(err.name==="AbortError"){if(!aiMsg.text && !aiMsg.thinking && !aiMsg.toolLogs.length) aiMsg.meta="Stopped"}
     else aiMsg.text+=`\n[Error: ${err.message}]`;
   }finally{
     clearInterval(waitTimer);
@@ -847,7 +996,12 @@ async function pollStatus(){
     document.getElementById("agentSt").textContent=d.opencode_active?"● Online":"● Not running";
   }catch(_){}
 }
-renderPresets();loadModels();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
+async function loadTools(){
+  try{const r=await apiFetch("/api/tools");if(r.ok){const d=await r.json();agentTools=d.tools||[]}}catch(_){}
+}
+document.getElementById("wsInput").value = workspaceDir;
+setMode(appMode);
+renderPresets();loadModels();loadTools();renderHist();renderMsgs();pollStatus();setInterval(pollStatus,2500);
 </script>
 </body></html>
 """
@@ -928,6 +1082,10 @@ class Handler(BaseHTTPRequestHandler):
             stats["krater_active"] = service_active("krater.service")
             stats["opencode_active"] = service_active("krater-opencode.service")
             self._send_json(stats)
+        elif self.path == "/api/tools":
+            if not self._check_csrf():
+                return
+            self._send_json({"tools": TOOL_SCHEMAS})
         elif self.path == "/api/models":
             if not self._check_csrf():
                 return
@@ -997,6 +1155,22 @@ class Handler(BaseHTTPRequestHandler):
                 start_new_session=True,
             )
             self._send_json({"ok": True})
+        elif parsed.path == "/api/tool":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 8 * 1024 * 1024:
+                self._send_json({"ok": False, "output": "invalid tool payload"}, 413)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                ws = str(req_data.get("workspace", ""))
+                name = str(req_data.get("name", ""))
+                args = req_data.get("arguments") or {}
+                if not isinstance(args, dict):
+                    args = {}
+                result = execute_tool(ws, name, args)
+                self._send_json(result)
+            except Exception as exc:
+                self._send_json({"ok": False, "summary": "tool error", "output": str(exc)}, 400)
         elif parsed.path == "/api/feedback":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 65536:

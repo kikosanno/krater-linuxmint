@@ -104,6 +104,8 @@ class KraterWindow(Gtk.Window):
         ucm = WebKit2.UserContentManager()
         ucm.register_script_message_handler("kraterImage")
         ucm.connect("script-message-received::kraterImage", self._on_image_action)
+        ucm.register_script_message_handler("kraterFolder")
+        ucm.connect("script-message-received::kraterFolder", self._on_pick_folder)
         web = WebKit2.WebView(web_context=ctx, user_content_manager=ucm)
 
         ws = web.get_settings()
@@ -185,6 +187,29 @@ class KraterWindow(Gtk.Window):
                 if dlg.run() == Gtk.ResponseType.OK:
                     Path(dlg.get_filename()).write_bytes(raw)
                 dlg.destroy()
+        except Exception:
+            pass
+
+    def _on_pick_folder(self, _ucm, _js_result):
+        try:
+            dlg = Gtk.FileChooserDialog(
+                title="Select Workspace Folder",
+                parent=self,
+                action=Gtk.FileChooserAction.SELECT_FOLDER,
+            )
+            dlg.add_buttons(
+                Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                Gtk.STOCK_OPEN, Gtk.ResponseType.OK,
+            )
+            if dlg.run() == Gtk.ResponseType.OK:
+                folder = dlg.get_filename()
+                if folder:
+                    self.web.run_javascript(
+                        f"window.kraterSetWorkspace && window.kraterSetWorkspace({json.dumps(folder)});",
+                        None,
+                        None,
+                    )
+            dlg.destroy()
         except Exception:
             pass
 
