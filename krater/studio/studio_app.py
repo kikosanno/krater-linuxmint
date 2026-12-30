@@ -269,6 +269,14 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .cfgbar{background:#0d1019;border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:8px;font-size:12px;flex-shrink:0}
 .cfgbar.hidden{display:none}
 .cfg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pipe-grid{display:flex;gap:8px;flex-wrap:wrap;padding-top:2px}
+.pipe-card{background:#121623;border:1px solid var(--border2);border-radius:8px;padding:6px 10px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:#cbd5e1}
+.pipe-card b{color:#fff}
+.pipe-card .pchip{background:#181e2e;border:1px solid #2b3550;color:#94a3b8;padding:2px 7px;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer}
+.pipe-card .pchip.on{background:var(--accent-soft);border-color:var(--accent);color:#c7d2fe}
+.role-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(99,102,241,.18);color:#c7d2fe;border:1px solid rgba(99,102,241,.4);margin-right:6px}
+.role-tag.build{background:rgba(52,211,153,.14);color:#6ee7b7;border-color:rgba(52,211,153,.35)}
+.role-tag.review{background:rgba(245,158,11,.14);color:#fcd34d;border-color:rgba(245,158,11,.35)}
 .ws-in{flex:1;background:#131722;border:1px solid var(--border2);color:#e5e7eb;padding:5px 10px;border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:12px;outline:none;user-select:text;-webkit-user-select:text}
 .ws-in:focus{border-color:var(--accent)}
 
@@ -449,6 +457,34 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
         <input class="ws-in" id="sysPromptInput" placeholder="Optional custom system instructions (e.g. 'Reply concisely in C++20 / Python 3.12 without filler')" oninput="saveSysPrompt(this.value)">
         <button class="pill-btn" onclick="saveSysPrompt('');document.getElementById('sysPromptInput').value='';toast('Cleared custom system prompt')">Clear</button>
       </div>
+      <div class="cfg-row" style="border-top:1px solid #192030;padding-top:8px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="color:#a5b4fc;font-weight:600">Agent Workflow:</span>
+          <div class="seg" title="Single Agent runs one loop; Pipeline splits big coding tasks across specialist agents with fresh contexts">
+            <button onclick="setPipelineMode('single')" id="pm_single">Single Agent</button>
+            <button onclick="setPipelineMode('plan-build')" id="pm_plan-build">🧩 Plan → Build</button>
+            <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">🧩 Plan → Build → Review</button>
+          </div>
+        </div>
+        <span style="color:var(--dim);font-size:11.5px">Each specialist gets a clean context &amp; its own Thinking/Temp setting</span>
+      </div>
+      <div class="pipe-grid" id="pipeGrid" style="display:none">
+        <div class="pipe-card">
+          <b>🧠 Planner</b><span style="color:var(--dim)">Read-only</span>
+          <button class="pchip" id="ps_plan_think" onclick="toggleStageThink('plan')">Think: On</button>
+          <button class="pchip" id="ps_plan_temp" onclick="cycleStageTemp('plan')">0.2</button>
+        </div>
+        <div class="pipe-card">
+          <b>⚡ Builder</b><span style="color:var(--dim)">Edit + Run</span>
+          <button class="pchip" id="ps_build_think" onclick="toggleStageThink('build')">Think: Off</button>
+          <button class="pchip" id="ps_build_temp" onclick="cycleStageTemp('build')">0.2</button>
+        </div>
+        <div class="pipe-card" id="pipeReviewCard">
+          <b>🔍 Reviewer</b><span style="color:var(--dim)">Audit + Test</span>
+          <button class="pchip" id="ps_review_think" onclick="toggleStageThink('review')">Think: On</button>
+          <button class="pchip" id="ps_review_temp" onclick="cycleStageTemp('review')">0.2</button>
+        </div>
+      </div>
     </div>
 
     <div class="wsbar hidden" id="wsBar">
@@ -596,6 +632,19 @@ if (Number.isNaN(maxAgentSteps)) maxAgentSteps = 250;
 let thinkingOn = (localStorage.getItem("krater_thinking") ?? "1") !== "0";
 let customSysPrompt = localStorage.getItem("krater_sys_prompt") || "";
 let samplingTemp = localStorage.getItem("krater_temp") || "auto";
+let pipelineMode = localStorage.getItem("krater_pipeline_mode") || "single";
+let pipelineCfg = (() => {
+  const def = {
+    plan: {think: true, temp: "0.2"},
+    build: {think: false, temp: "0.2"},
+    review: {think: true, temp: "0.2"},
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("krater_pipeline_cfg") || "null");
+    if (saved && saved.plan && saved.build && saved.review) return saved;
+  } catch(_) {}
+  return def;
+})();
 let searxEnabled = localStorage.getItem("krater_searx_on") === "1";
 let searxUrl = localStorage.getItem("krater_searx_url") || "http://127.0.0.1:8888";
 let benchHistory = JSON.parse(localStorage.getItem("krater_bench_history_v1") || "[]");
@@ -668,16 +717,19 @@ function lbSaveImage(){
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2400)}
 window.toast = toast;
 function toggleSide(){document.getElementById("side").classList.toggle("collapsed")}
+function syncCfgBtnState(){
+  const hidden = document.getElementById("cfgBar").classList.contains("hidden");
+  const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single";
+  document.getElementById("cfgBtn").classList.toggle("on", active);
+}
 function toggleCfg(){
-  const bar = document.getElementById("cfgBar");
-  const btn = document.getElementById("cfgBtn");
-  const hidden = bar.classList.toggle("hidden");
-  btn.classList.toggle("on", !hidden || !!customSysPrompt || samplingTemp !== "auto");
+  document.getElementById("cfgBar").classList.toggle("hidden");
+  syncCfgBtnState();
 }
 function saveSysPrompt(v){
   customSysPrompt = v;
   localStorage.setItem("krater_sys_prompt", v);
-  document.getElementById("cfgBtn").classList.toggle("on", !document.getElementById("cfgBar").classList.contains("hidden") || !!customSysPrompt || samplingTemp !== "auto");
+  syncCfgBtnState();
   updateCtxBadge();
 }
 function setTemp(val){
@@ -688,7 +740,49 @@ function setTemp(val){
     const el = document.getElementById(id);
     if(el) el.classList.toggle("on", k === val);
   });
-  document.getElementById("cfgBtn").classList.toggle("on", !document.getElementById("cfgBar").classList.contains("hidden") || !!customSysPrompt || samplingTemp !== "auto");
+  syncCfgBtnState();
+}
+function renderPipelineUi(){
+  ["single", "plan-build", "plan-build-review"].forEach(k => {
+    const el = document.getElementById("pm_" + k);
+    if(el) el.classList.toggle("on", k === pipelineMode);
+  });
+  const grid = document.getElementById("pipeGrid");
+  if(grid) grid.style.display = pipelineMode === "single" ? "none" : "flex";
+  const rev = document.getElementById("pipeReviewCard");
+  if(rev) rev.style.display = pipelineMode === "plan-build-review" ? "flex" : "none";
+  ["plan", "build", "review"].forEach(k => {
+    const tb = document.getElementById(`ps_${k}_think`);
+    if(tb){
+      tb.textContent = pipelineCfg[k].think ? "Think: On" : "Think: Off";
+      tb.classList.toggle("on", !!pipelineCfg[k].think);
+    }
+    const tmp = document.getElementById(`ps_${k}_temp`);
+    if(tmp) tmp.textContent = `T:${pipelineCfg[k].temp}`;
+  });
+  const ma = document.getElementById("modeAgent");
+  if(ma) ma.textContent = pipelineMode === "single" ? "⚡ Agent" : "🧩 Pipeline";
+  updateHeaderAndBars();
+  syncCfgBtnState();
+}
+function setPipelineMode(m){
+  pipelineMode = m;
+  localStorage.setItem("krater_pipeline_mode", m);
+  renderPipelineUi();
+  if(m !== "single" && appMode !== "agent") setMode("agent");
+  toast(m === "single" ? "Switched to Single Agent mode" : `Enabled Multi-Agent Pipeline (${m.replace(/-/g, " → ")})`);
+}
+function toggleStageThink(stage){
+  pipelineCfg[stage].think = !pipelineCfg[stage].think;
+  localStorage.setItem("krater_pipeline_cfg", JSON.stringify(pipelineCfg));
+  renderPipelineUi();
+}
+function cycleStageTemp(stage){
+  const order = ["0.2", "0.6", "0.9", "auto"];
+  const cur = pipelineCfg[stage].temp || "0.2";
+  pipelineCfg[stage].temp = order[(order.indexOf(cur) + 1) % order.length];
+  localStorage.setItem("krater_pipeline_cfg", JSON.stringify(pipelineCfg));
+  renderPipelineUi();
 }
 
 function presetTag(m){
@@ -729,7 +823,8 @@ function toggleThink(){
 }
 function updateHeaderAndBars(){
   if(curView === "chat"){
-    document.getElementById("subTitle").textContent = appMode === "agent" ? "Local Coding Agent" : "Chatbox";
+    const agentLabel = pipelineMode === "single" ? "Local Coding Agent" : "Multi-Agent Pipeline";
+    document.getElementById("subTitle").textContent = appMode === "agent" ? agentLabel : "Chatbox";
     document.getElementById("wsBar").classList.toggle("hidden", appMode !== "agent");
   } else {
     document.getElementById("subTitle").textContent = curView === "agent" ? "OpenCode Hub" : "Hardware & Benchmarks";
@@ -1174,7 +1269,8 @@ messagesEl.addEventListener("scroll", () => {
 
 function buildAiCard(m, idx){
   const d=document.createElement("div");d.className="ma";
-  d.innerHTML=`<div class="ameta"><span><b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
+  const roleBadge = m.agentRole ? `<span class="role-tag ${esc(m.agentRoleClass||"")}">${esc(m.agentRole)}</span>` : "";
+  d.innerHTML=`<div class="ameta"><span>${roleBadge}<b style="color:#a5b4fc">${esc(m.model||curModel)}</b> · Local</span><span class="ameta-r"><span class="speed"></span></span></div><div class="status-slot"></div><details class="think" style="display:none"><summary></summary><pre></pre></details><div class="tools-slot"></div><div class="abody"></div><div class="mactions" style="display:none"><button class="act-btn" onclick="copyMsg(${idx})" title="Copy response">📋 Copy</button><button class="act-btn" onclick="retryReply(${idx})" title="Regenerate this response">↻ Retry</button><button class="act-btn" onclick="forkChat(${idx})" title="Fork conversation from here">⑂ Fork</button><button class="act-btn btn-good" onclick="rateReply(${idx},'good')" title="Good response">👍</button><button class="act-btn btn-bad" onclick="rateReply(${idx},'bad')" title="Bad response">👎</button></div>`;
   patchAiCard(d, m);
   return d;
 }
@@ -1362,7 +1458,122 @@ async function runGeneration(c){
     toast("Set a Workspace folder first to use Agent Mode!");
     return;
   }
-  const aiMsg={role:"assistant",model:curModel,text:"",thinking:"",meta:"",status:"Preparing...",live:true,thinkSec:null,workSec:null,rating:null,toolLogs:[]};
+  if(isAgent) await refreshWorkspaceAgentsMd();
+
+  if(isAgent && pipelineMode !== "single"){
+    await runSpecialistPipeline(c);
+    return;
+  }
+  await runSingleTurn(c, {
+    isAgent,
+    useThinking: thinkingOn,
+    tempOverride: samplingTemp,
+    allowedTools: null,
+    roleLabel: "",
+    roleClass: "",
+    customApiMsgs: null,
+    sharedAbort: null,
+  });
+}
+
+async function runSpecialistPipeline(c){
+  const lastUser = [...c.messages].reverse().find(m => m.role === "user");
+  const taskText = (lastUser?.text || "").trim();
+  const taskImgs = lastUser?.images || [];
+  const agentsBlock = wsAgentsMd.trim() ? `\n\nWorkspace project instructions (AGENTS.md):\n${wsAgentsMd.trim()}` : "";
+  const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
+
+  const myCtrl = new AbortController();
+  abortCtrl = myCtrl;
+  document.getElementById("stopBtn").style.display = "inline-block";
+  document.getElementById("sendBtn").textContent = "Send Now ↵";
+
+  try {
+    // Stage 1: 🧠 Planner (Read-Only exploration + concise implementation plan)
+    const userContent = taskImgs.length
+      ? [{type:"text", text: taskText || "Inspect this task."}, ...taskImgs.map(u=>({type:"image_url", image_url:{url:u}}))]
+      : taskText;
+    const planSys = `You are Stage 1 (🧠 Planner) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify.${agentsBlock}${extraSys}`;
+    const planMsg = await runSingleTurn(c, {
+      isAgent: true,
+      useThinking: !!pipelineCfg.plan.think,
+      tempOverride: pipelineCfg.plan.temp,
+      allowedTools: ["list_files", "search_files", "read_file", "web_search"],
+      roleLabel: "🧠 Planner",
+      roleClass: "plan",
+      customApiMsgs: [
+        {role: "system", content: planSys},
+        {role: "user", content: userContent},
+      ],
+      sharedAbort: myCtrl,
+    });
+    if(myCtrl.signal.aborted || !planMsg || !planMsg.text.trim()) return;
+
+    // Stage 2: ⚡ Builder (Fresh context with user request + Planner's plan; full edit/run tools)
+    const buildSys = `You are Stage 2 (⚡ Builder) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+You have been handed a concrete plan from the Planner. Implement the changes cleanly using read_file, write_file, edit_file, and run_command. Run builds/tests to verify everything works, then summarize exactly what you changed and the test output.${agentsBlock}${extraSys}`;
+    const buildMsg = await runSingleTurn(c, {
+      isAgent: true,
+      useThinking: !!pipelineCfg.build.think,
+      tempOverride: pipelineCfg.build.temp,
+      allowedTools: null,
+      roleLabel: "⚡ Builder",
+      roleClass: "build",
+      customApiMsgs: [
+        {role: "system", content: buildSys},
+        {role: "user", content: `Original user request:\n${taskText}\n\n---\nPlanner's Blueprint:\n${planMsg.text}\n\nImplement this plan cleanly and verify with build/tests.`},
+      ],
+      sharedAbort: myCtrl,
+    });
+    if(myCtrl.signal.aborted || pipelineMode !== "plan-build-review" || !buildMsg) return;
+
+    // Stage 3: 🔍 Reviewer (Fresh context; audits changes & runs verification commands)
+    const changedSummary = (buildMsg.toolLogs || []).map(t => `- ${t.summary}`).join("\n") || "(no tool edits recorded)";
+    const reviewSys = `You are Stage 3 (🔍 Reviewer) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
+Independently audit the Builder's work using read_file, search_files, list_files, and run_command (e.g. git diff, tests, linters). Check for bugs, regressions, edge cases, or missed requirements. Give a concise final verdict (PASS or NEEDS FIXES) with exact verification results.${agentsBlock}${extraSys}`;
+    await runSingleTurn(c, {
+      isAgent: true,
+      useThinking: !!pipelineCfg.review.think,
+      tempOverride: pipelineCfg.review.temp,
+      allowedTools: ["list_files", "search_files", "read_file", "run_command", "web_search"],
+      roleLabel: "🔍 Reviewer",
+      roleClass: "review",
+      customApiMsgs: [
+        {role: "system", content: reviewSys},
+        {role: "user", content: `Original user request:\n${taskText}\n\n---\nBuilder's Summary:\n${buildMsg.text}\n\nBuilder Tool Actions:\n${changedSummary}\n\nAudit the implementation, run verification tests, and give your verdict.`},
+      ],
+      sharedAbort: myCtrl,
+    });
+  } finally {
+    if(abortCtrl === myCtrl){
+      abortCtrl = null;
+      document.getElementById("stopBtn").style.display = "none";
+      document.getElementById("sendBtn").textContent = "Send ↵";
+    }
+    saveChats();
+  }
+}
+
+async function runSingleTurn(c, opts){
+  const isAgent = !!opts.isAgent;
+  const useThinking = opts.useThinking !== undefined ? !!opts.useThinking : thinkingOn;
+  const tempVal = opts.tempOverride !== undefined ? opts.tempOverride : samplingTemp;
+  const aiMsg={
+    role:"assistant",
+    model:curModel,
+    agentRole:opts.roleLabel||"",
+    agentRoleClass:opts.roleClass||"",
+    text:"",
+    thinking:"",
+    meta:"",
+    status:opts.roleLabel?`${opts.roleLabel}: Preparing...`:"Preparing...",
+    live:true,
+    thinkSec:null,
+    workSec:null,
+    rating:null,
+    toolLogs:[]
+  };
   c.messages.push(aiMsg);saveChats();renderHist();renderMsgs();
   autoScroll = true;
   scrollBtnEl.classList.remove("show");
@@ -1385,41 +1596,49 @@ async function runGeneration(c){
     });
   };
 
-  const apiMsgs=[];
-  if(isAgent){
-    await refreshWorkspaceAgentsMd();
-    const agentsBlock = wsAgentsMd.trim() ? `\n\nWorkspace project instructions (AGENTS.md):\n${wsAgentsMd.trim()}` : "";
-    const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
-    apiMsgs.push({
-      role: "system",
-      content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
-    });
-  } else if(customSysPrompt.trim()){
-    apiMsgs.push({role: "system", content: customSysPrompt.trim()});
-  }
-  c.messages.slice(0,-1).forEach(m=>{
-    if(m.role==="user"&&m.images?.length){
-      apiMsgs.push({role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
-    } else if(m.role==="assistant" && m.toolLogs?.length){
-      const logSummary = m.toolLogs.slice(-40).map(t => `- ${t.summary}`).join("\n");
-      const combined = (m.text || "").trim() + `\n\n[Completed tool actions in this turn:\n${logSummary}\n]`;
-      apiMsgs.push({role:"assistant", content: combined.trim()});
-    } else {
-      apiMsgs.push({role:m.role,content:m.text||""});
+  let apiMsgs;
+  if(opts.customApiMsgs){
+    apiMsgs = opts.customApiMsgs.map(x => ({...x}));
+  } else {
+    apiMsgs = [];
+    if(isAgent){
+      const agentsBlock = wsAgentsMd.trim() ? `\n\nWorkspace project instructions (AGENTS.md):\n${wsAgentsMd.trim()}` : "";
+      const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
+      apiMsgs.push({
+        role: "system",
+        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nUse the provided tools (list_files, search_files, read_file, write_file, edit_file, run_command) to inspect files, write/edit code, and run build & test commands to verify your work before giving your final answer. Never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
+      });
+    } else if(customSysPrompt.trim()){
+      apiMsgs.push({role: "system", content: customSysPrompt.trim()});
     }
-  });
+    c.messages.slice(0,-1).forEach(m=>{
+      if(m.role==="user"&&m.images?.length){
+        apiMsgs.push({role:"user",content:[{type:"text",text:m.text||"Describe this image."},...m.images.map(u=>({type:"image_url",image_url:{url:u}}))]});
+      } else if(m.role==="assistant" && m.toolLogs?.length){
+        const logSummary = m.toolLogs.slice(-40).map(t => `- ${t.summary}`).join("\n");
+        const combined = (m.text || "").trim() + `\n\n[Completed tool actions in this turn:\n${logSummary}\n]`;
+        apiMsgs.push({role:"assistant", content: combined.trim()});
+      } else {
+        apiMsgs.push({role:m.role,content:m.text||""});
+      }
+    });
+  }
 
-  const myCtrl=new AbortController();
-  abortCtrl=myCtrl;
-  document.getElementById("stopBtn").style.display="inline-block";
-  document.getElementById("sendBtn").textContent="Send Now ↵";
+  const ownsCtrl = !opts.sharedAbort;
+  const myCtrl = opts.sharedAbort || new AbortController();
+  if(ownsCtrl){
+    abortCtrl = myCtrl;
+    document.getElementById("stopBtn").style.display="inline-block";
+    document.getElementById("sendBtn").textContent="Send Now ↵";
+  }
   const t0=performance.now();
   let tFirst=null, tThinkStart=null, totalToks=0, totalGenMs=0;
 
   const waitTimer = setInterval(()=>{
     if(!tFirst && aiMsg.live){
       const sec=((performance.now()-t0)/1000).toFixed(1);
-      aiMsg.status = sec > 2.0 ? `Loading model into VRAM... (${sec}s)` : `Starting... (${sec}s)`;
+      const prefix = opts.roleLabel ? `${opts.roleLabel}: ` : "";
+      aiMsg.status = sec > 2.0 ? `${prefix}Loading model into VRAM... (${sec}s)` : `${prefix}Starting... (${sec}s)`;
       schedulePatch();
     }
   }, 250);
@@ -1430,14 +1649,19 @@ async function runGeneration(c){
   const recentToolSigs = [];
   try{
     for(let step=0; step<MAX_STEPS; step++){
-      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:thinkingOn?"high":"none"};
-      if(!thinkingOn) body.chat_template_kwargs={enable_thinking:false};
-      if(samplingTemp !== "auto"){
-        const tv = parseFloat(samplingTemp);
+      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:useThinking?"high":"none"};
+      if(!useThinking) body.chat_template_kwargs={enable_thinking:false};
+      if(tempVal !== "auto"){
+        const tv = parseFloat(tempVal);
         if(!Number.isNaN(tv)) body.temperature = tv;
       }
       if(isAgent && agentTools.length){
-        body.tools = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : agentTools;
+        let tset = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : [...agentTools];
+        if(opts.allowedTools){
+          const allow = new Set(opts.allowedTools);
+          tset = tset.filter(t => allow.has(t.function?.name));
+        }
+        if(tset.length) body.tools = tset;
       }
 
       // Prevent hitting 128K context wall during huge multi-file agent runs by compacting very old tool outputs
@@ -1589,7 +1813,7 @@ async function runGeneration(c){
     clearInterval(waitTimer);
     aiMsg.live=false;aiMsg.status="";
     aiMsg.workSec=((performance.now()-t0)/1000).toFixed(1);
-    if(abortCtrl===myCtrl){
+    if(ownsCtrl && abortCtrl===myCtrl){
       abortCtrl=null;
       document.getElementById("stopBtn").style.display="none";
       document.getElementById("sendBtn").textContent="Send ↵";
@@ -1598,6 +1822,7 @@ async function runGeneration(c){
     if(aiCard && aiCard.isConnected) patchAiCard(aiCard, aiMsg);
     else renderMsgs();
   }
+  return aiMsg;
 }
 
 async function freeVram(){toast("Unloading model from VRAM...");const r=await apiFetch("/api/unload",{method:"POST"});toast(r.ok?"VRAM freed!":"Could not unload");pollStatus()}
@@ -1758,6 +1983,7 @@ document.getElementById("wsInput").value = workspaceDir;
 document.getElementById("sysPromptInput").value = customSysPrompt;
 syncThinkBtn();
 setTemp(samplingTemp);
+renderPipelineUi();
 renderStepBtn();
 renderSearx();
 renderBenchBoard();
