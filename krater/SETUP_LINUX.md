@@ -96,6 +96,30 @@ sudo bash krater/apply_system_tuning.sh
 
 Then **log out and back in (or reboot)** once so the **16 GiB `memlock` limit** (`ulimit -l` -> `16777216`) takes effect.
 
+### Gaming & Everyday Desktop Impact
+
+The optional tuning is safe for daily desktop use and gaming:
+
+| Setting | Impact on Gaming & Everyday Use |
+| :--- | :--- |
+| **16 GiB `memlock` cap** | Zero downside—this is only a permission ceiling and reserves **0 MB** of RAM unless an app explicitly requests locked memory (also helpful for Proton/Wine and audio apps). |
+| **CPU `performance` governor** | Generally **better for gaming** (smoother 1% lows / boost responsiveness) with a modest ~5–10 W idle draw. Switchable anytime with `powerprofilesctl set balanced`. |
+| **RX 7900 XTX `COMPUTE` profile (`5`)** | Neutral to slightly smoother in most games (±1–2% variance vs `3D_FULL_SCREEN` in specific titles), with a small idle power bump. |
+| **Krater background server** | Uses **0% GPU and ~0 GB VRAM while idle**. If you used a model within the last 10 minutes, click **Free VRAM** in Krater Studio (or run `bash krater/stop.sh`) before launching a game instead of waiting for the 10-minute auto-unload. |
+
+To revert the hardware tuning back to stock Linux defaults anytime:
+
+```bash
+# Restore automatic GPU power profile and disable the boot-time tuning service
+for card in /sys/class/drm/card*/device/power_dpm_force_performance_level; do
+    echo auto | sudo tee "$card" >/dev/null
+done
+sudo systemctl disable --now krater-hw-tune.service
+
+# Restore Balanced CPU profile (if power-profiles-daemon is installed)
+powerprofilesctl set balanced 2>/dev/null || true
+```
+
 ---
 
 ## 5. Start, Benchmark & Stop

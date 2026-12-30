@@ -81,6 +81,8 @@ sudo bash krater/apply_system_tuning.sh
 # Log out and back in (or reboot) once for the 16 GiB memlock limit to apply
 ```
 
+*(Safe for gaming and daily desktop use—see [Gaming & Everyday Desktop Impact](krater/SETUP_LINUX.md#gaming--everyday-desktop-impact) for details and revert commands.)*
+
 ### 5. Start, Verify & Stop
 
 ```bash
