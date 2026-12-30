@@ -290,7 +290,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           <button id="modeChat" class="on" onclick="setMode('chat')">Chat</button>
           <button id="modeAgent" onclick="setMode('agent')">⚡ Agent</button>
         </div>
-        <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()">Thinking: On</button>
+        <button class="pill-btn on" id="thinkBtn" onclick="toggleThink()" title="Thinking: On — Step-by-step reasoning before answering (best for debugging, planning & complex code; ~280–310 tok/s)&#10;Thinking: Off — Direct instant replies with no reasoning delay (best for quick Q&amp;A, edits, JSON &amp; vision; ~420–740 tok/s)">Thinking: On</button>
         <button class="pill-btn" onclick="openAgentWindow()" title="Optional external OpenCode window">OpenCode ↗</button>
       </div>
     </div>
