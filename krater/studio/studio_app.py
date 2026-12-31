@@ -505,7 +505,15 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .u-doc{display:inline-flex;align-items:center;gap:5px;background:#111624;border:1px solid var(--border2);color:#a5b4fc;padding:3px 8px;border-radius:6px;font-size:11.5px;font-family:'JetBrains Mono',monospace}
 .approve-bar{background:#161926;border:1px solid rgba(245,158,11,.5);border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
 .approve-bar code{display:block;background:#090c12;border:1px solid var(--border2);padding:6px 9px;border-radius:6px;color:#fcd34d;font-family:'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all}
-.approve-acts{display:flex;gap:8px;align-items:center}
+.approve-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gate-card{width:100%;max-width:900px;background:#121726;border:1px solid rgba(99,102,241,.55);border-radius:12px;padding:13px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 26px rgba(0,0,0,.35)}
+.gate-hdr{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#e0e7ff}
+.gate-sub{font-size:12px;color:var(--muted);line-height:1.45}
+.gate-opts{display:flex;flex-wrap:wrap;gap:6px}
+.gate-opt{background:#181f33;border:1px solid var(--border2);color:#e2e8f0;padding:5px 11px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;transition:all .12s}
+.gate-opt:hover{border-color:var(--accent);background:var(--accent-soft);color:#fff}
+.gate-in{width:100%;background:#0b0f18;border:1px solid var(--border2);color:var(--text);padding:8px 11px;border-radius:8px;font-size:13px;outline:none;user-select:text;-webkit-user-select:text}
+.gate-in:focus{border-color:var(--accent)}
 .pack-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px}
 .pack-row:last-child{border-bottom:none}
 .sec-wrap{position:relative;display:inline-flex}
@@ -659,6 +667,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <button onclick="setPipelineMode('plan-build')" id="pm_plan-build">Plan → Build</button>
             <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">Plan → Build → Review</button>
           </div>
+          <button class="pill-btn on" id="planGateBtn" onclick="togglePlanGate()" title="Pause after Planner so you can review the plan and answer open questions before Builder starts editing">Review Plan: On</button>
         </div>
         <span id="pipeHint" style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context and uses its own Think &amp; Temp below (overrides top-bar Think)</span>
       </div>
@@ -890,6 +899,7 @@ if (!["high", "low", "none"].includes(thinkEffort)) thinkEffort = "high";
 let customSysPrompt = localStorage.getItem("krater_sys_prompt") || "";
 let samplingTemp = localStorage.getItem("krater_temp") || "auto";
 let pipelineMode = localStorage.getItem("krater_pipeline_mode") || "single";
+let reviewPlanGate = (localStorage.getItem("krater_plan_gate") ?? "1") === "1";
 let pipelineCfg = (() => {
   const def = {
     plan: {effort: "high", temp: "0.2"},
@@ -1038,15 +1048,90 @@ document.addEventListener("click", e => {
 function isRiskyCommand(cmd){
   return /(^|[\s;&|])(rm\s|sudo\s|git\s+(reset|clean|push|checkout\s+--)|chmod\s|chown\s|mv\s|dd\s|mkfs|kill|pkill|systemctl\s+(stop|disable|restart)|curl\s.*\|\s*(ba)?sh|wget\s.*\|\s*(ba)?sh)/i.test(cmd || "");
 }
-function askActionApproval(aiCard, title, detail){
+function askActionApproval(aiCard, title, detail, signal){
   return new Promise(resolve => {
     const slot = aiCard?.querySelector(".status-slot");
-    if(!slot){ resolve(true); return; }
+    if(!slot || signal?.aborted){ resolve(false); return; }
     slot.innerHTML = `<div class="approve-bar"><div style="color:#fcd34d;font-weight:600">${esc(title)}</div><code>${esc(detail)}</code><div class="approve-acts"><button class="send" id="apprAllow" style="padding:5px 12px">Allow</button><button class="pill-btn" id="apprDeny" style="padding:5px 12px">Deny</button></div></div>`;
-    const cleanup = (val) => { slot.innerHTML = ""; resolve(val); };
+    let settled = false;
+    const cleanup = (val) => {
+      if(settled) return;
+      settled = true;
+      slot.innerHTML = "";
+      if(signal) signal.removeEventListener("abort", onAbort);
+      resolve(val);
+    };
+    const onAbort = () => cleanup(false);
+    if(signal) signal.addEventListener("abort", onAbort, {once: true});
     slot.querySelector("#apprAllow").onclick = () => cleanup(true);
     slot.querySelector("#apprDeny").onclick = () => cleanup(false);
     if(autoScroll) messagesEl.scrollTop = messagesEl.scrollHeight;
+  });
+}
+function askUserQuestion(aiCard, question, options, signal){
+  return new Promise(resolve => {
+    const slot = aiCard?.querySelector(".status-slot");
+    if(!slot || signal?.aborted){ resolve("(cancelled by user)"); return; }
+    const optHtml = (Array.isArray(options) && options.length)
+      ? `<div class="gate-opts">${options.slice(0, 6).map((o, i) => `<button class="gate-opt" data-opt="${i}">${esc(o)}</button>`).join("")}</div>`
+      : "";
+    slot.innerHTML = `<div class="gate-card" style="margin:4px 0"><div class="gate-hdr"><span>Agent Question</span><span style="font-size:11px;color:#a5b4fc">Paused waiting for your reply</span></div><div class="gate-sub" style="color:#e5e7eb;font-size:13px">${esc(question)}</div>${optHtml}<div style="display:flex;gap:8px;align-items:center"><input class="gate-in" id="askUserIn" placeholder="Type your answer (or click an option above)..."><button class="send" id="askUserSend" style="padding:7px 14px;white-space:nowrap">Reply ↵</button></div></div>`;
+    let settled = false;
+    const cleanup = (val) => {
+      if(settled) return;
+      settled = true;
+      slot.innerHTML = "";
+      if(signal) signal.removeEventListener("abort", onAbort);
+      resolve(val);
+    };
+    const onAbort = () => cleanup("(cancelled by user)");
+    if(signal) signal.addEventListener("abort", onAbort, {once: true});
+    slot.querySelectorAll(".gate-opt").forEach(btn => {
+      btn.onclick = () => cleanup(options[Number(btn.dataset.opt)] || btn.textContent);
+    });
+    const inp = slot.querySelector("#askUserIn");
+    const sendBtn = slot.querySelector("#askUserSend");
+    const submit = () => {
+      const v = inp.value.trim();
+      if(!v){ inp.focus(); return; }
+      cleanup(v);
+    };
+    sendBtn.onclick = submit;
+    inp.addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); submit(); } });
+    setTimeout(() => inp.focus(), 30);
+    if(autoScroll) messagesEl.scrollTop = messagesEl.scrollHeight;
+  });
+}
+function askPlanApproval(signal){
+  return new Promise(resolve => {
+    if(signal?.aborted){ resolve({action: "cancel", notes: ""}); return; }
+    const card = document.createElement("div");
+    card.className = "gate-card";
+    card.innerHTML = `<div class="gate-hdr"><span>Plan Ready for Review</span><span style="font-size:11px;color:#34d399">Paused before Builder edits</span></div><div class="gate-sub">Review the Planner's steps above and answer any open questions (or leave blank to run as planned).</div><input class="gate-in" id="gateNotes" placeholder="Optional answers, preferences, or adjustments for Builder..."><div class="approve-acts"><button class="send" id="gateProceed" style="padding:7px 15px">Proceed to Builder →</button><button class="pill-btn" id="gateRevise" style="padding:7px 13px">Revise Plan</button><button class="pill-btn" id="gateCancel" style="padding:7px 13px">Stop Here</button></div>`;
+    messagesEl.appendChild(card);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    let settled = false;
+    const cleanup = (res) => {
+      if(settled) return;
+      settled = true;
+      card.remove();
+      if(signal) signal.removeEventListener("abort", onAbort);
+      resolve(res);
+    };
+    const onAbort = () => cleanup({action: "cancel", notes: ""});
+    if(signal) signal.addEventListener("abort", onAbort, {once: true});
+    const inp = card.querySelector("#gateNotes");
+    card.querySelector("#gateProceed").onclick = () => cleanup({action: "proceed", notes: inp.value.trim()});
+    card.querySelector("#gateRevise").onclick = () => {
+      const notes = inp.value.trim();
+      if(!notes){ toast("Type what you want revised in the box first"); inp.focus(); return; }
+      cleanup({action: "revise", notes});
+    };
+    card.querySelector("#gateCancel").onclick = () => cleanup({action: "cancel", notes: ""});
+    inp.addEventListener("keydown", e => {
+      if(e.key === "Enter"){ e.preventDefault(); cleanup({action: "proceed", notes: inp.value.trim()}); }
+    });
+    setTimeout(() => inp.focus(), 30);
   });
 }
 function syncCfgBtnState(){
@@ -1130,6 +1215,12 @@ function renderPipelineUi(){
   });
   const grid = document.getElementById("pipeGrid");
   if(grid) grid.style.display = pipelineMode === "single" ? "none" : "flex";
+  const pgb = document.getElementById("planGateBtn");
+  if(pgb){
+    pgb.style.display = pipelineMode === "single" ? "none" : "inline-flex";
+    pgb.textContent = reviewPlanGate ? "Review Plan: On" : "Review Plan: Off";
+    pgb.classList.toggle("on", reviewPlanGate);
+  }
   const rev = document.getElementById("pipeReviewCard");
   if(rev) rev.style.display = pipelineMode === "plan-build-review" ? "flex" : "none";
   ["plan", "build", "review"].forEach(k => {
@@ -1153,6 +1244,12 @@ function setPipelineMode(m){
   renderPipelineUi();
   if(m !== "single" && appMode !== "agent") setMode("agent");
   toast(m === "single" ? "Switched to Single Agent mode" : `Enabled Multi-Agent Pipeline (${m.replace(/-/g, " → ")})`);
+}
+function togglePlanGate(){
+  reviewPlanGate = !reviewPlanGate;
+  localStorage.setItem("krater_plan_gate", reviewPlanGate ? "1" : "0");
+  renderPipelineUi();
+  toast(reviewPlanGate ? "Pipeline will pause after Planner for your review & answers" : "Pipeline will auto-continue straight from Planner to Builder");
 }
 function cycleStageThink(stage){
   const order = ["high", "low", "none"];
@@ -1778,6 +1875,7 @@ function toolIcon(name){
   if(name==="read_file") return `<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
   if(name==="write_file" || name==="edit_file" || name==="multi_edit_file") return IC_EDIT;
   if(name==="update_plan") return `<svg class="ic" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`;
+  if(name==="ask_user") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
   if(name==="git_status" || name==="git_diff") return IC_FORK;
   if(name==="run_command") return SVG_AGENT;
   if(name==="web_search" || name==="fetch_webpage" || name==="inspect_webpage") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
@@ -2339,6 +2437,9 @@ async function sendMsg(){
     abortCtrl=null;
     await new Promise(r=>setTimeout(r,40));
   }
+  if(text && /https?:\/\/[^\s]+/i.test(text) && !webAccessEnabled && !pendingDocs.some(d => (d.filename||"").startsWith("web:"))){
+    toast("Tip: URL detected while Web is Off (Air-Gapped) — toggle 'Web: On' in Params or click URL to let Qwen4 read it");
+  }
   const c=getCur();
   if(!c.messages.length) c.title=(text||(pendingDocs[0]?.filename)||"Image chat").slice(0,38);
   c.messages.push({role:"user",text,images:[...pendingImgs],docs:[...pendingDocs]});
@@ -2406,30 +2507,61 @@ async function runSpecialistPipeline(c){
   document.getElementById("sendBtn").textContent = "Send Now ↵";
 
   try {
-    // Stage 1: Planner (Read-Only exploration + concise implementation plan)
+    // Stage 1: Planner (Read-Only exploration + concise implementation plan; loops if user clicks Revise Plan)
     const userContent = taskImgs.length
       ? [{type:"text", text: taskText || "Inspect this task."}, ...taskImgs.map(u=>({type:"image_url", image_url:{url:u}}))]
       : taskText;
+    const webPlanHint = webAccessEnabled
+      ? " (plus fetch_webpage / inspect_webpage — always read any reference URLs the user provided)"
+      : "";
     const planSys = `You are Stage 1 (Planner) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
-Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file${webAccessEnabled ? " (plus fetch_webpage / inspect_webpage for any reference URLs)" : ""} to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify.${agentsBlock}${extraSys}`;
-    const planMsg = await runSingleTurn(c, {
-      isAgent: true,
-      effort: pipelineCfg.plan.effort || "high",
-      tempOverride: pipelineCfg.plan.temp,
-      allowedTools: ["list_files", "search_files", "read_file", "web_search", "fetch_webpage", "inspect_webpage"],
-      roleLabel: "Planner",
-      roleClass: "plan",
-      customApiMsgs: [
-        {role: "system", content: planSys},
-        {role: "user", content: userContent},
-      ],
-      sharedAbort: myCtrl,
-    });
-    if(myCtrl.signal.aborted || !planMsg || !planMsg.text.trim()) return;
+Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file${webPlanHint} to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify. If there are open questions or confirmations needed, list them clearly at the end — the user will review your plan and answer them before Builder starts.${agentsBlock}${extraSys}`;
+    let planApiMsgs = [
+      {role: "system", content: planSys},
+      {role: "user", content: userContent},
+    ];
+    let planMsg = null;
+    let userPlanNotes = "";
+    while(true){
+      planMsg = await runSingleTurn(c, {
+        isAgent: true,
+        effort: pipelineCfg.plan.effort || "high",
+        tempOverride: pipelineCfg.plan.temp,
+        allowedTools: ["list_files", "search_files", "read_file", "ask_user", "web_search", "fetch_webpage", "inspect_webpage"],
+        roleLabel: "Planner",
+        roleClass: "plan",
+        customApiMsgs: planApiMsgs,
+        sharedAbort: myCtrl,
+      });
+      if(myCtrl.signal.aborted || !planMsg || !planMsg.text.trim()) return;
+      if(!reviewPlanGate) break;
+      const gate = await askPlanApproval(myCtrl.signal);
+      if(myCtrl.signal.aborted || gate.action === "cancel"){
+        toast("Stopped after Planner — no files were modified");
+        return;
+      }
+      if(gate.action === "revise"){
+        c.messages.push({role: "user", text: `[Plan revision feedback]\n${gate.notes}`, images: [], docs: []});
+        saveChats(); renderMsgs();
+        planApiMsgs = [
+          ...planApiMsgs,
+          {role: "assistant", content: planMsg.text},
+          {role: "user", content: `User feedback / answers to revise the plan:\n${gate.notes}\n\nUpdate the implementation plan accordingly.`},
+        ];
+        continue;
+      }
+      userPlanNotes = gate.notes || "";
+      if(userPlanNotes){
+        c.messages.push({role: "user", text: `[Approved plan with notes]\n${userPlanNotes}`, images: [], docs: []});
+        saveChats(); renderMsgs();
+      }
+      break;
+    }
 
-    // Stage 2: Builder (Fresh context with user request + Planner's plan; full edit/run tools)
+    // Stage 2: Builder (Fresh context with user request + Planner's plan + user's answers; full edit/run tools)
     const buildSys = `You are Stage 2 (Builder) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
-You have been handed a concrete plan from the Planner. Implement the changes cleanly using read_file, write_file, edit_file, and run_command. Run builds/tests to verify everything works, then summarize exactly what you changed and the test output.${agentsBlock}${extraSys}`;
+You have been handed an approved plan from the Planner. Call update_plan early and mark steps done as you complete them. Implement the changes cleanly using read_file, write_file, edit_file, multi_edit_file, and run_command. Use ask_user if you hit a blocker requiring user input. Run builds/tests to verify everything works, then summarize exactly what you changed and the test output.${agentsBlock}${extraSys}`;
+    const userAnswersBlock = userPlanNotes ? `\n\n---\nUser's Answers & Adjustments:\n${userPlanNotes}` : "";
     const buildMsg = await runSingleTurn(c, {
       isAgent: true,
       effort: pipelineCfg.build.effort || "none",
@@ -2439,7 +2571,7 @@ You have been handed a concrete plan from the Planner. Implement the changes cle
       roleClass: "build",
       customApiMsgs: [
         {role: "system", content: buildSys},
-        {role: "user", content: `Original user request:\n${taskText}\n\n---\nPlanner's Blueprint:\n${planMsg.text}\n\nImplement this plan cleanly and verify with build/tests.`},
+        {role: "user", content: `Original user request:\n${taskText}\n\n---\nApproved Planner Blueprint:\n${planMsg.text}${userAnswersBlock}\n\nImplement this plan cleanly and verify with build/tests.`},
       ],
       sharedAbort: myCtrl,
     });
@@ -2453,7 +2585,7 @@ Independently audit the Builder's work using git_status, git_diff, read_file, se
       isAgent: true,
       effort: pipelineCfg.review.effort || "high",
       tempOverride: pipelineCfg.review.temp,
-      allowedTools: ["list_files", "search_files", "read_file", "git_status", "git_diff", "run_command", "web_search", "fetch_webpage", "inspect_webpage"],
+      allowedTools: ["list_files", "search_files", "read_file", "git_status", "git_diff", "run_command", "ask_user", "web_search", "fetch_webpage", "inspect_webpage"],
       roleLabel: "Reviewer",
       roleClass: "review",
       customApiMsgs: [
@@ -2540,7 +2672,7 @@ async function runSingleTurn(c, opts){
       const webHint = webAccessEnabled ? ", fetch_webpage (read reference URLs as Markdown), inspect_webpage (render live webpage + visual screenshot for vision inspection)" : "";
       apiMsgs.push({
         role: "system",
-        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nTools available: list_files, search_files, read_file, write_file, edit_file, multi_edit_file, update_plan, git_status, git_diff, run_command${webHint}.\nFor multi-step tasks, call update_plan early and keep step statuses updated as you progress. Prefer multi_edit_file when making multiple edits in one file, verify changes with build/tests, and never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
+        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nTools available: list_files, search_files, read_file, write_file, edit_file, multi_edit_file, update_plan, ask_user, git_status, git_diff, run_command${webHint}.\nFor multi-step tasks, call update_plan early and keep step statuses updated as you progress. Use ask_user whenever you need clarification or approval before major choices. Prefer multi_edit_file when making multiple edits in one file, verify changes with build/tests, and never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
       });
     } else if(customSysPrompt.trim()){
       apiMsgs.push({role: "system", content: customSysPrompt.trim()});
@@ -2754,13 +2886,29 @@ async function runSingleTurn(c, opts){
           aiMsg.text += `\n\n⚠️ *Stopped runaway loop: agent repeated \`${tc.function.name}\` 3× with identical arguments.*`;
           break;
         }
+        // Interactive ask_user tool: pause cleanly and present clickable choices + reply input
+        if(tc.function.name === "ask_user"){
+          const qText = String(parsedArgs.question || "Please clarify how you want to proceed:");
+          const qOpts = Array.isArray(parsedArgs.options) ? parsedArgs.options : [];
+          const logEntry = {name:"ask_user", summary:`Asked: ${qText.slice(0, 56)}`, output:"", diff:"", ok:true, running:true};
+          aiMsg.toolLogs.push(logEntry);
+          schedulePatch();
+          const ans = await askUserQuestion(aiCard, qText, qOpts, myCtrl.signal);
+          logEntry.running = false;
+          logEntry.output = `Question: ${qText}\nUser answer: ${ans}`;
+          logEntry.summary = `User answered: ${String(ans).slice(0, 48)}`;
+          schedulePatch();
+          apiMsgs.push({role:"tool", tool_call_id:tc.id, content:`User answer: ${ans}`});
+          if(myCtrl.signal.aborted) break;
+          continue;
+        }
         // Security Policy Enforcement: Request Review (sandbox + ask on edits/shell), Auto (sandbox + ask on risky shell), Turbo (unrestricted)
         const useSandbox = securityPolicy !== "turbo";
         if(tc.function.name === "run_command"){
           const cmdStr = String(parsedArgs.command || "");
           const needsApproval = securityPolicy === "review" || (securityPolicy === "auto" && isRiskyCommand(cmdStr));
           if(needsApproval){
-            const allowed = await askActionApproval(aiCard, useSandbox ? "Approve sandboxed command?" : "Approve shell command?", cmdStr);
+            const allowed = await askActionApproval(aiCard, useSandbox ? "Approve sandboxed command?" : "Approve shell command?", cmdStr, myCtrl.signal);
             if(!allowed){
               const deniedEntry = {name:tc.function.name, summary:`Denied \`${cmdStr.slice(0,44)}\``, output:"Command denied by user.", diff:"", ok:false, running:false};
               aiMsg.toolLogs.push(deniedEntry);
@@ -2771,7 +2919,7 @@ async function runSingleTurn(c, opts){
           }
         } else if(securityPolicy === "review" && (tc.function.name === "write_file" || tc.function.name === "edit_file" || tc.function.name === "multi_edit_file")){
           const targetPath = String(parsedArgs.path || "");
-          const allowed = await askActionApproval(aiCard, `Approve ${tc.function.name}?`, targetPath);
+          const allowed = await askActionApproval(aiCard, `Approve ${tc.function.name}?`, targetPath, myCtrl.signal);
           if(!allowed){
             const deniedEntry = {name:tc.function.name, summary:`Denied ${tc.function.name} ${targetPath}`, output:"File modification denied by user.", diff:"", ok:false, running:false};
             aiMsg.toolLogs.push(deniedEntry);

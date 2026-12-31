@@ -205,6 +205,25 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "ask_user",
+            "description": "Pause execution and ask the user a clarifying question (with optional quick-select choices) before making important decisions or risky changes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Clear, concise question for the user"},
+                    "options": {
+                        "type": "array",
+                        "description": "Optional 2-5 short selectable answer choices (the user can always type a custom answer too)",
+                        "items": {"type": "string"},
+                    },
+                },
+                "required": ["question"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "git_status",
             "description": "Inspect the current Git branch and modified/untracked files in the workspace.",
             "parameters": {"type": "object", "properties": {}},
