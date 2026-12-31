@@ -27,9 +27,12 @@ from agent_tools import (
     BWRAP_BIN,
     TOOL_SCHEMAS,
     WEB_SEARCH_SCHEMA,
+    WEB_TOOLS_SCHEMAS,
     _is_binary_file,
     _resolve_in_workspace,
     execute_tool,
+    fetch_reference_url,
+    find_headless_browser,
     list_workspace_files_flat,
     read_workspace_git_summary,
     revert_backups,
@@ -364,7 +367,15 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .subbar{height:42px;background:var(--bar);border-bottom:1px solid var(--border);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;flex-shrink:0;white-space:nowrap;overflow:hidden}
 .sub-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+#subTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
+@media (max-width:780px){
+  .subbar{padding:0 10px;gap:8px}
+  .ctx-badge{display:none}
+}
+@media (max-width:650px){
+  #subModel,#subModelDot{display:none}
+}
 .ctx-badge{font-size:11px;color:var(--dim);background:#141824;border:1px solid var(--border);padding:2px 7px;border-radius:999px;font-family:'JetBrains Mono',monospace}
 .pill-btn{background:#151a27;border:1px solid var(--border);color:#cbd5e1;padding:4px 10px;border-radius:7px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all .14s}
 .pill-btn:hover{border-color:var(--border2);color:#fff;background:#1a2030}
@@ -404,6 +415,10 @@ details.tpill summary:hover{background:#151a27;color:#e2e8f0}
 details.tpill summary::-webkit-details-marker{display:none}
 details.tpill.err summary{color:#fca5a5}
 details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;border:1px solid #1e2536;border-radius:7px;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:260px;overflow-y:auto;color:#94a3b8;user-select:text;-webkit-user-select:text}
+.tshot{max-width:340px;max-height:210px;border-radius:7px;border:1px solid var(--border2);margin:6px 0 4px 6px;cursor:zoom-in;display:block;transition:border-color .15s}
+.tshot:hover{border-color:var(--accent)}
+.url-bar{display:none;align-items:center;gap:7px;background:#0d111b;border:1px solid var(--border2);border-radius:9px;padding:6px 9px;flex-wrap:wrap}
+.url-bar.open{display:flex}
 .d-add{color:#34d399;background:rgba(52,211,153,.09);display:inline-block;width:100%}
 .d-del{color:#fca5a5;background:rgba(248,113,113,.09);display:inline-block;width:100%}
 .d-hunk{color:#818cf8;font-weight:600}
@@ -597,7 +612,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <div class="subbar">
       <div class="sub-left">
         <b id="subTitle" style="color:var(--text)">Chat</b>
-        <span style="color:var(--dim)">·</span>
+        <span id="subModelDot" style="color:var(--dim)">·</span>
         <span id="subModel" style="color:#a5b4fc;font-weight:600">qwen4-128k</span>
         <span class="ctx-badge" id="ctxBadge" title="Estimated active session context size">~0 / 128K</span>
       </div>
@@ -614,7 +629,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
     <!-- Generation Parameters Drawer (Sampling, System Prompt, Multi-Agent Pipeline & Export) -->
     <div class="cfgbar hidden" id="cfgBar">
       <div class="cfg-row">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div id="globalTempWrap" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;transition:opacity .15s">
           <span style="color:#a5b4fc;font-weight:600">Temperature</span>
           <div class="seg" id="tempSeg">
             <button onclick="setTemp('auto')" id="t_auto">Default</button>
@@ -622,8 +637,10 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <button onclick="setTemp('0.6')" id="t_06">0.6 Balanced</button>
             <button onclick="setTemp('0.9')" id="t_09">0.9 Creative</button>
           </div>
+          <span id="tempScopeHint" style="display:none;color:var(--dim);font-size:11px">(Chat &amp; Single Agent)</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
+        <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap">
+          <button class="pill-btn" id="webBtn" onclick="toggleWebAccess()" title="Opt-in Website Reader &amp; Visual Headless Browser (Off / Air-Gapped by default)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span id="webBtnLbl">Web: Off</span></button>
           <button class="pill-btn" id="jsonBtn" onclick="toggleJsonMode()" title="Grammar-constrained JSON output mode (Chat mode)">JSON: Off</button>
           <button class="pill-btn" onclick="exportChatMd()" title="Export active conversation as Markdown (.md)"><svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export .md</button>
           <button class="pill-btn" onclick="openAgentWindow()" title="Launch external OpenCode window">OpenCode ↗</button>
@@ -643,7 +660,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
             <button onclick="setPipelineMode('plan-build-review')" id="pm_plan-build-review">Plan → Build → Review</button>
           </div>
         </div>
-        <span style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context with its own Thinking &amp; Temp</span>
+        <span id="pipeHint" style="color:var(--dim);font-size:11px">Each specialist runs in an isolated context and uses its own Think &amp; Temp below (overrides top-bar Think)</span>
       </div>
       <div class="pipe-grid" id="pipeGrid" style="display:none">
         <div class="pipe-card">
@@ -681,10 +698,18 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
         <div class="cbox" style="position:relative">
           <div class="ac-pop" id="acPop"></div>
           <div class="img-prev" id="imgPrev"></div>
+          <div class="url-bar" id="urlBar">
+            <svg class="ic" style="color:#a5b4fc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <input class="ws-in" id="urlRefInput" placeholder="https://docs... or http://localhost:3000 (Enter to attach clean text)">
+            <button class="pill-btn" id="urlReadBtn" onclick="submitUrlBar(false)" title="Fetch clean Markdown &amp; code blocks from URL">Read Text</button>
+            <button class="pill-btn on" id="urlSnapBtn" onclick="submitUrlBar(true)" title="Render live webpage in isolated headless browser and attach BOTH screenshot (for Qwen4 vision) + page text">Visual + Text</button>
+            <button class="pill-btn" onclick="toggleUrlBar(false)" title="Close URL bar">×</button>
+          </div>
           <textarea id="prompt" placeholder="Message local LLM... (Type @ to mention workspace files, / for commands, Ctrl+V image)"></textarea>
           <div class="cbar">
             <div style="display:flex;gap:8px;align-items:center">
               <label class="pill-btn" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
+              <button class="pill-btn" id="urlBarBtn" onclick="toggleUrlBar()" title="Point Qwen4 to a reference website or local dev server URL (also /web or /snap)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>URL</button>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
               <div class="sec-wrap" id="secWrap">
@@ -774,6 +799,15 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           <p style="font-size:12.5px">Download &amp; splice official high-speed Krater packs via <code>krater/models.py</code>. Restart Krater after installing a new pack to load its presets.</p>
           <div id="modelPackList"></div>
           <pre id="packOut" style="display:none;background:#090c12;border:1px solid var(--border2);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;max-height:180px;overflow-y:auto;color:#cbd5e1;white-space:pre-wrap;user-select:text;-webkit-user-select:text"></pre>
+        </div>
+
+        <div class="center-card" style="margin:0;width:100%">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <h2>Opt-In Website Reader &amp; Visual Browser</h2>
+            <button class="pill-btn" id="webHwToggle" onclick="toggleWebAccess()">Off (Air-Gapped)</button>
+          </div>
+          <p style="font-size:12.5px">Off by default. When enabled, you can attach any reference URL via the composer <b>URL</b> button (<code>/web &lt;url&gt;</code> or <code>/snap &lt;url&gt;</code>), and Agent Mode gains <code>fetch_webpage</code> (clean Markdown) + <code>inspect_webpage</code> (1280×860 live screenshot passed to Qwen4's vision encoder).</p>
+          <div class="stat-row" style="border-bottom:none;padding-bottom:0"><span>Headless Visual Renderer (Ephemeral Profile)</span><b id="hwBrowser" style="color:var(--ok)">--</b></div>
         </div>
 
         <div class="center-card" style="margin:0;width:100%">
@@ -875,9 +909,11 @@ let pipelineCfg = (() => {
 })();
 let searxEnabled = localStorage.getItem("krater_searx_on") === "1";
 let searxUrl = localStorage.getItem("krater_searx_url") || "http://127.0.0.1:8888";
+let webAccessEnabled = localStorage.getItem("krater_web_access") === "1";
 let benchHistory = JSON.parse(localStorage.getItem("krater_bench_history_v1") || "[]");
 let agentTools = [];
 let webSearchTool = null;
+let webTools = [];
 let presets = ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"];
 let pendingImgs = [];
 let pendingDocs = [];
@@ -1015,8 +1051,28 @@ function askActionApproval(aiCard, title, detail){
 }
 function syncCfgBtnState(){
   const hidden = document.getElementById("cfgBar").classList.contains("hidden");
-  const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single" || jsonMode;
+  const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single" || jsonMode || webAccessEnabled;
   document.getElementById("cfgBtn").classList.toggle("on", active);
+}
+function renderWebAccess(){
+  const lbl = document.getElementById("webBtnLbl");
+  const wb = document.getElementById("webBtn");
+  if(lbl) lbl.textContent = webAccessEnabled ? "Web: On" : "Web: Off";
+  if(wb) wb.classList.toggle("on", webAccessEnabled);
+  const hwb = document.getElementById("webHwToggle");
+  if(hwb){
+    hwb.textContent = webAccessEnabled ? "On (Reader + Visual)" : "Off (Air-Gapped)";
+    hwb.classList.toggle("on", webAccessEnabled);
+  }
+  const ubb = document.getElementById("urlBarBtn");
+  if(ubb) ubb.classList.toggle("on", webAccessEnabled && document.getElementById("urlBar")?.classList.contains("open"));
+  syncCfgBtnState();
+}
+function toggleWebAccess(forceVal){
+  webAccessEnabled = typeof forceVal === "boolean" ? forceVal : !webAccessEnabled;
+  localStorage.setItem("krater_web_access", webAccessEnabled ? "1" : "0");
+  renderWebAccess();
+  toast(webAccessEnabled ? "Web Access enabled (URL reader + isolated visual browser)" : "Web Access disabled (Air-Gapped)");
 }
 function syncJsonBtn(){
   const jb = document.getElementById("jsonBtn");
@@ -1140,11 +1196,29 @@ function selectModel(m){
   curModel=m;localStorage.setItem("krater_model",m);renderPresets();
 }
 function syncThinkBtn(){
-  const b=document.getElementById("thinkBtn");
-  b.textContent=`Think: ${effortLabel(thinkEffort)}`;
+  const b = document.getElementById("thinkBtn");
+  const isPipe = (curView === "chat" && appMode === "agent" && pipelineMode !== "single");
+  const tw = document.getElementById("globalTempWrap");
+  const th = document.getElementById("tempScopeHint");
+  if(tw) tw.style.opacity = isPipe ? "0.55" : "1";
+  if(th) th.style.display = isPipe ? "inline" : "none";
+  if(isPipe){
+    b.textContent = "Think: Per-Stage";
+    b.classList.add("on");
+    b.title = `Specialist Pipeline active — each stage uses its own independent Think & Temp (click to edit in Params):\n• Planner: Think ${effortLabel(pipelineCfg.plan.effort)} (T:${pipelineCfg.plan.temp})\n• Builder: Think ${effortLabel(pipelineCfg.build.effort)} (T:${pipelineCfg.build.temp})` + (pipelineMode === "plan-build-review" ? `\n• Reviewer: Think ${effortLabel(pipelineCfg.review.effort)} (T:${pipelineCfg.review.temp})` : "");
+    return;
+  }
+  b.textContent = `Think: ${effortLabel(thinkEffort)}`;
   b.classList.toggle("on", thinkEffort !== "none");
+  b.title = "Click to cycle Thinking Effort:\n• High — Full deep reasoning (best for debugging, planning & complex code)\n• Low — Brief light reasoning (faster first answer, good for medium tasks)\n• Off — Direct instant replies (best for quick Q&A, edits, JSON & vision)";
 }
 function cycleThinkEffort(){
+  if(curView === "chat" && appMode === "agent" && pipelineMode !== "single"){
+    const cfg = document.getElementById("cfgBar");
+    if(cfg.classList.contains("hidden")) toggleCfg();
+    toast("Pipeline mode uses per-stage Think & Temp on the Planner / Builder / Reviewer cards");
+    return;
+  }
   const order = ["high", "low", "none"];
   thinkEffort = order[(order.indexOf(thinkEffort) + 1) % order.length];
   localStorage.setItem("krater_think_effort", thinkEffort);
@@ -1160,6 +1234,7 @@ function updateHeaderAndBars(){
     document.getElementById("subTitle").textContent = curView === "agent" ? "OpenCode Hub" : "Hardware & Benchmarks";
     document.getElementById("wsBar").classList.add("hidden");
   }
+  syncThinkBtn();
 }
 function setMode(m){
   appMode = m;
@@ -1356,7 +1431,11 @@ function saveChats(){
     try {
       const slim = clean.map(c => ({
         ...c,
-        messages: c.messages.map(m => ({...m, images: []}))
+        messages: c.messages.map(m => ({
+          ...m,
+          images: [],
+          toolLogs: (m.toolLogs || []).map(t => ({...t, image: ""}))
+        }))
       }));
       localStorage.setItem(storeKey, JSON.stringify(slim));
     } catch (__) {}
@@ -1701,7 +1780,7 @@ function toolIcon(name){
   if(name==="update_plan") return `<svg class="ic" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`;
   if(name==="git_status" || name==="git_diff") return IC_FORK;
   if(name==="run_command") return SVG_AGENT;
-  if(name==="web_search") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
+  if(name==="web_search" || name==="fetch_webpage" || name==="inspect_webpage") return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
   return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>`;
 }
 function summarizeTurnChanges(m){
@@ -1752,11 +1831,12 @@ async function openWorkspaceGitModal(){
   document.getElementById("revOverlay").classList.add("open");
 }
 function formatToolBody(t){
+  const shot = t.image ? `<img class="tshot" src="${esc(t.image)}" title="Click to inspect full webpage screenshot" onclick="openLightbox(this.src)">` : "";
   if(t.diff){
     const hdr = t.output ? `<div style="color:#94a3b8;margin-bottom:6px">${esc(t.output)}</div>` : "";
-    return hdr + renderDiffHtml(t.diff);
+    return shot + hdr + renderDiffHtml(t.diff);
   }
-  return esc(t.output || "");
+  return shot + esc(t.output || "");
 }
 function patchAiCard(d, m, idx){
   d.querySelector(".speed").textContent=m.meta||"";
@@ -1975,6 +2055,8 @@ function renderPendingImgs(){
   });
 }
 const SLASH_COMMANDS = [
+  {cmd: "/web", desc: "Fetch a reference website URL as clean Markdown (/web <url>)"},
+  {cmd: "/snap", desc: "Render & screenshot a website URL for Qwen4 vision + text (/snap <url>)"},
   {cmd: "/plan", desc: "Explore workspace and write a step-by-step plan (no edits)"},
   {cmd: "/review", desc: "Audit current Git diff for bugs, edge cases, and regressions"},
   {cmd: "/test", desc: "Run the workspace build/test suite and fix any failures"},
@@ -1984,6 +2066,66 @@ const SLASH_COMMANDS = [
   {cmd: "/clear", desc: "Start a fresh conversation session"},
   {cmd: "/help", desc: "Show keyboard shortcuts and slash command reference"},
 ];
+function toggleUrlBar(forceOpen){
+  const bar = document.getElementById("urlBar");
+  const open = typeof forceOpen === "boolean" ? forceOpen : !bar.classList.contains("open");
+  bar.classList.toggle("open", open);
+  renderWebAccess();
+  if(open){
+    const inp = document.getElementById("urlRefInput");
+    inp.focus();
+    inp.select();
+  }
+}
+async function attachReferenceUrl(rawUrl, visual = false){
+  const u = (rawUrl || "").trim();
+  if(!u){ toast("Enter a website URL first"); return false; }
+  if(!webAccessEnabled){
+    toggleWebAccess(true);
+  }
+  const b1 = document.getElementById("urlReadBtn"), b2 = document.getElementById("urlSnapBtn");
+  if(b1) b1.disabled = true;
+  if(b2) b2.disabled = true;
+  toast(visual ? `Rendering visual screenshot + text for ${u.slice(0, 42)}...` : `Reading ${u.slice(0, 42)}...`);
+  try{
+    const r = await apiFetch("/api/fetch-url", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({url: u, visual: !!visual, web_access: webAccessEnabled}),
+    });
+    const d = await r.json();
+    if(!d.ok){
+      toast(d.error || "Could not fetch URL");
+      return false;
+    }
+    pendingDocs.push({filename: d.filename, text: d.text, chars: d.chars});
+    if(d.image_data_url){
+      pendingImgs.push(d.image_data_url);
+    }
+    renderPendingImgs();
+    toast(d.image_data_url ? `Attached visual screenshot + text (${d.filename})` : `Attached ${d.filename} (${Math.max(1, Math.round(d.chars/1000))}K chars)`);
+    return true;
+  }catch(err){
+    toast("URL fetch failed: " + err.message);
+    return false;
+  }finally{
+    if(b1) b1.disabled = false;
+    if(b2) b2.disabled = false;
+  }
+}
+async function submitUrlBar(visual){
+  const inp = document.getElementById("urlRefInput");
+  const ok = await attachReferenceUrl(inp.value, visual);
+  if(ok){
+    inp.value = "";
+    toggleUrlBar(false);
+    promptEl.focus();
+  }
+}
+document.getElementById("urlRefInput").addEventListener("keydown", e => {
+  if(e.key === "Enter"){ e.preventDefault(); submitUrlBar(false); }
+  else if(e.key === "Escape"){ e.preventDefault(); toggleUrlBar(false); promptEl.focus(); }
+});
 function openHelpModal(){
   document.getElementById("revTitle").textContent = "Krater Studio — Shortcuts & Commands";
   document.getElementById("revRevertBtn").style.display = "none";
@@ -1995,6 +2137,8 @@ Ctrl+/          Open this Shortcuts &amp; Commands sheet
 Ctrl+V          Paste clipboard screenshot directly into chat
 Esc             Close modal / Stop active generation</pre></div>
     <div class="rev-file"><div class="rev-fhdr"><span>Composer Mentions &amp; Slash Commands</span></div><pre>@filename       Fuzzy-search &amp; pin any workspace file into context
+/web &lt;url&gt;      Fetch reference website URL as clean Markdown
+/snap &lt;url&gt;     Render website screenshot (vision) + DOM text
 /plan [task]    Read-only codebase exploration + live step checklist
 /review         Audit uncommitted Git diff for bugs &amp; regressions
 /test           Run build/test suite and fix any failures
@@ -2100,6 +2244,28 @@ async function handleSlashCommand(raw){
   if(cmd === "/help"){
     openHelpModal();
     return true;
+  }
+  if(cmd === "/web" || cmd === "/snap"){
+    if(!rest){
+      toggleUrlBar(true);
+      return true;
+    }
+    const tokens = rest.split(/\s+/);
+    const targetUrl = tokens[0];
+    const extraPrompt = rest.slice(targetUrl.length).trim();
+    if(!webAccessEnabled){
+      document.getElementById("urlRefInput").value = targetUrl;
+      toggleUrlBar(true);
+      if(extraPrompt) promptEl.value = extraPrompt;
+      toast("Web Access is Off (Air-Gapped) — click Read Text or Visual + Text above to enable & fetch");
+      return !extraPrompt;
+    }
+    const ok = await attachReferenceUrl(targetUrl, cmd === "/snap");
+    if(!ok || !extraPrompt){
+      return true;
+    }
+    promptEl.value = extraPrompt;
+    return false;
   }
   if(cmd === "/commit"){
     if(appMode !== "agent") setMode("agent");
@@ -2245,12 +2411,12 @@ async function runSpecialistPipeline(c){
       ? [{type:"text", text: taskText || "Inspect this task."}, ...taskImgs.map(u=>({type:"image_url", image_url:{url:u}}))]
       : taskText;
     const planSys = `You are Stage 1 (Planner) of Krater Studio's local multi-agent pipeline in workspace: ${workspaceDir}.
-Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify.${agentsBlock}${extraSys}`;
+Your job is READ-ONLY exploration and planning. Use list_files, search_files, and read_file${webAccessEnabled ? " (plus fetch_webpage / inspect_webpage for any reference URLs)" : ""} to inspect the codebase, then output a clear, concrete, numbered implementation plan naming the exact files to edit/create, the key changes, and the exact build/test commands to verify.${agentsBlock}${extraSys}`;
     const planMsg = await runSingleTurn(c, {
       isAgent: true,
       effort: pipelineCfg.plan.effort || "high",
       tempOverride: pipelineCfg.plan.temp,
-      allowedTools: ["list_files", "search_files", "read_file", "web_search"],
+      allowedTools: ["list_files", "search_files", "read_file", "web_search", "fetch_webpage", "inspect_webpage"],
       roleLabel: "Planner",
       roleClass: "plan",
       customApiMsgs: [
@@ -2287,7 +2453,7 @@ Independently audit the Builder's work using git_status, git_diff, read_file, se
       isAgent: true,
       effort: pipelineCfg.review.effort || "high",
       tempOverride: pipelineCfg.review.temp,
-      allowedTools: ["list_files", "search_files", "read_file", "git_status", "git_diff", "run_command", "web_search"],
+      allowedTools: ["list_files", "search_files", "read_file", "git_status", "git_diff", "run_command", "web_search", "fetch_webpage", "inspect_webpage"],
       roleLabel: "Reviewer",
       roleClass: "review",
       customApiMsgs: [
@@ -2371,9 +2537,10 @@ async function runSingleTurn(c, opts){
     if(isAgent){
       const agentsBlock = wsAgentsMd.trim() ? `\n\nWorkspace project instructions (AGENTS.md):\n${wsAgentsMd.trim()}` : "";
       const extraSys = customSysPrompt.trim() ? `\n\nAdditional user instructions:\n${customSysPrompt.trim()}` : "";
+      const webHint = webAccessEnabled ? ", fetch_webpage (read reference URLs as Markdown), inspect_webpage (render live webpage + visual screenshot for vision inspection)" : "";
       apiMsgs.push({
         role: "system",
-        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nTools available: list_files, search_files, read_file, write_file, edit_file, multi_edit_file, update_plan, git_status, git_diff, run_command.\nFor multi-step tasks, call update_plan early and keep step statuses updated as you progress. Prefer multi_edit_file when making multiple edits in one file, verify changes with build/tests, and never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
+        content: `You are Krater Studio's local autonomous coding agent working inside workspace: ${workspaceDir}.\nTools available: list_files, search_files, read_file, write_file, edit_file, multi_edit_file, update_plan, git_status, git_diff, run_command${webHint}.\nFor multi-step tasks, call update_plan early and keep step statuses updated as you progress. Prefer multi_edit_file when making multiple edits in one file, verify changes with build/tests, and never modify files the user told you to leave untouched.${agentsBlock}${extraSys}`
       });
     } else if(customSysPrompt.trim()){
       apiMsgs.push({role: "system", content: customSysPrompt.trim()});
@@ -2433,7 +2600,9 @@ async function runSingleTurn(c, opts){
       }
       let hasTools = false;
       if(isAgent && agentTools.length){
-        let tset = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : [...agentTools];
+        let tset = [...agentTools];
+        if(webAccessEnabled && webTools.length) tset.push(...webTools);
+        if(searxEnabled && webSearchTool) tset.push(webSearchTool);
         if(opts.allowedTools){
           const allow = new Set(opts.allowedTools);
           tset = tset.filter(t => allow.has(t.function?.name));
@@ -2625,6 +2794,7 @@ async function runSingleTurn(c, opts){
             arguments: parsedArgs,
             searx_url: searxEnabled ? searxUrl : "",
             sandbox: useSandbox,
+            web_access: webAccessEnabled,
           }),
           signal: myCtrl.signal,
         });
@@ -2633,6 +2803,7 @@ async function runSingleTurn(c, opts){
         logEntry.summary = tj.summary || tc.function.name;
         logEntry.output = tj.output || "";
         logEntry.diff = tj.diff || "";
+        logEntry.image = tj.image_data_url || "";
         logEntry.file = tj.file || "";
         logEntry.added = tj.added || 0;
         logEntry.removed = tj.removed || 0;
@@ -2652,6 +2823,15 @@ async function runSingleTurn(c, opts){
 
         const toolContent = tj.diff ? `${tj.output || ""}\n${tj.diff}` : (tj.output || "");
         apiMsgs.push({role:"tool", tool_call_id:tc.id, content:toolContent});
+        if(tj.ok && tj.image_data_url){
+          apiMsgs.push({
+            role: "user",
+            content: [
+              {type: "text", text: `[Visual webpage screenshot rendered from ${parsedArgs.url || tc.function.name} — inspect layout, text, and UI elements]`},
+              {type: "image_url", image_url: {url: tj.image_data_url}},
+            ],
+          });
+        }
       }
       if(loopStopped) break;
       aiMsg.status = `Thinking (step ${step+2})...`;
@@ -2751,6 +2931,11 @@ async function pollStatus(){
     document.getElementById("hwKrater").textContent=d.krater_active?"● Online":"● Stopped";
     document.getElementById("hwOc").textContent=d.opencode_active?"● Online":"● Not running";
     document.getElementById("agentSt").textContent=d.opencode_active?"● Online":"● Not running";
+    const hwb = document.getElementById("hwBrowser");
+    if(hwb){
+      hwb.textContent = d.headless_browser ? `● Ready (${d.headless_browser} · zero-cookie temp profile)` : "● Text Reader Only (install Chromium/Brave for screenshots)";
+      hwb.style.color = d.headless_browser ? "var(--ok)" : "var(--muted)";
+    }
   }catch(_){}
 }
 function renderSearx(){
@@ -2960,13 +3145,14 @@ async function installModelPack(packId){
 async function loadTools(){
   try{
     const r=await apiFetch("/api/tools");
-    if(r.ok){const d=await r.json();agentTools=d.tools||[];webSearchTool=d.web_search_tool||null;}
+    if(r.ok){const d=await r.json();agentTools=d.tools||[];webSearchTool=d.web_search_tool||null;webTools=d.web_tools||[];}
   }catch(_){}
 }
 document.getElementById("wsInput").value = workspaceDir;
 document.getElementById("sysPromptInput").value = customSysPrompt;
 syncThinkBtn();
 syncJsonBtn();
+renderWebAccess();
 setTemp(samplingTemp);
 renderSecurityPolicy();
 renderPipelineUi();
@@ -3055,6 +3241,8 @@ class Handler(BaseHTTPRequestHandler):
             stats["krater_active"] = service_active("krater.service")
             stats["opencode_active"] = service_active("krater-opencode.service")
             stats["sandbox_available"] = bool(BWRAP_BIN)
+            hb = find_headless_browser()
+            stats["headless_browser"] = Path(hb).name if hb else ""
             if stats["krater_active"]:
                 stats.update(read_engine_status())
             else:
@@ -3103,7 +3291,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/tools":
             if not self._check_csrf():
                 return
-            self._send_json({"tools": TOOL_SCHEMAS, "web_search_tool": WEB_SEARCH_SCHEMA})
+            self._send_json({"tools": TOOL_SCHEMAS, "web_search_tool": WEB_SEARCH_SCHEMA, "web_tools": WEB_TOOLS_SCHEMAS})
         elif self.path == "/api/models":
             if not self._check_csrf():
                 return
@@ -3355,12 +3543,42 @@ class Handler(BaseHTTPRequestHandler):
                 args = req_data.get("arguments") or {}
                 searx = str(req_data.get("searx_url", "") or "")
                 use_sandbox = req_data.get("sandbox", True) is not False
+                web_access = bool(req_data.get("web_access", False))
                 if not isinstance(args, dict):
                     args = {}
-                result = execute_tool(ws, name, args, searx_url=searx, sandbox=use_sandbox)
+                result = execute_tool(ws, name, args, searx_url=searx, sandbox=use_sandbox, web_access=web_access)
                 self._send_json(result)
             except Exception as exc:
                 self._send_json({"ok": False, "summary": "tool error", "output": str(exc)}, 400)
+        elif parsed.path == "/api/fetch-url":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 32768:
+                self._send_json({"ok": False, "error": "invalid URL payload"}, 400)
+                return
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not req_data.get("web_access"):
+                    self._send_json({"ok": False, "error": "Web Access is Off (Air-Gapped). Enable 'Web: On' first."}, 403)
+                    return
+                raw_url = str(req_data.get("url", "")).strip()
+                visual = bool(req_data.get("visual", False))
+                res = fetch_reference_url(raw_url, render_js=visual, capture_screenshot=visual)
+                if not res.get("ok"):
+                    self._send_json({"ok": False, "error": res.get("error") or res.get("output") or "URL fetch failed"}, 400)
+                    return
+                u_parsed = urllib.parse.urlparse(res.get("url") or raw_url)
+                label = ((u_parsed.netloc or "web") + (u_parsed.path or "")).rstrip("/")[:44] or "webpage"
+                self._send_json({
+                    "ok": True,
+                    "url": res.get("url"),
+                    "title": res.get("title"),
+                    "filename": f"web:{label}",
+                    "text": res.get("text") or res.get("output") or "",
+                    "chars": res.get("chars") or len(res.get("output") or ""),
+                    "image_data_url": res.get("image_data_url") or "",
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
         elif parsed.path == "/api/revert":
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 16 * 1024 * 1024:

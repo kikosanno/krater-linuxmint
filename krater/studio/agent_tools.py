@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Workspace-jailed local coding agent tools for Krater Studio's Native Agent Mode."""
+import base64
 import difflib
+import html.parser
+import ipaddress
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -14,6 +20,9 @@ from pathlib import Path
 BWRAP_BIN = shutil.which("bwrap")
 
 MAX_READ_CHARS = 32000
+MAX_WEB_CHARS = 28000
+MAX_WEB_RAW_BYTES = 2 * 1024 * 1024
+BLOCKED_LOOPBACK_PORTS = {8085, 8090, 4096}
 MAX_CMD_OUTPUT = 16000
 MAX_DIFF_LINES = 48
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".rocm", ".cache", "build", "build-asan", "build-tsan"}
@@ -32,6 +41,38 @@ WEB_SEARCH_SCHEMA = {
         },
     },
 }
+
+WEB_TOOLS_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_webpage",
+            "description": "Fetch and read a reference website, documentation page, GitHub file, or JSON endpoint as clean structured Markdown (auto-renders JS SPAs if needed).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Full http:// or https:// URL to read"},
+                    "render_js": {"type": "boolean", "description": "Force headless browser DOM rendering for JavaScript-heavy pages (default false)"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_webpage",
+            "description": "Render a live webpage (reference site or local dev server) in an isolated headless browser at 1280x860, returning BOTH a visual PNG screenshot for vision inspection and the rendered page text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Full http:// or https:// URL to visually render and screenshot"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+]
 
 TOOL_SCHEMAS = [
     {
@@ -281,6 +322,546 @@ def _smart_replace_text(content: str, target: str, replacement: str, first_only:
     return None, 0
 
 
+def _has_webkit2_offscreen() -> bool:
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    try:
+        import gi  # type: ignore
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("WebKit2", "4.1")
+        return True
+    except Exception:
+        return False
+
+
+def find_headless_browser() -> str | None:
+    if _has_webkit2_offscreen():
+        return "webkit2gtk-ephemeral"
+    for cand in ("firefox", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser"):
+        p = shutil.which(cand)
+        if p:
+            return p
+    return None
+
+
+def _validate_web_url(raw_url: str) -> str:
+    url = (raw_url or "").strip()
+    if not url:
+        raise ValueError("URL is required.")
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
+        url = "https://" + url
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme '{parsed.scheme}://' — only http:// and https:// are allowed.")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("URL is missing a hostname.")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    # Protect Krater Engine (8085), Krater Studio CSRF UI (8090), and OpenCode Server (4096)
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") and port in BLOCKED_LOOPBACK_PORTS:
+        raise ValueError(f"Access to internal Krater service port :{port} is blocked for security.")
+
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve host '{host}': {exc}") from exc
+
+    for info in infos:
+        ip_str = info[4][0].split("%")[0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+            raise ValueError(f"Blocked restricted address ({ip_str}) for host '{host}'.")
+        if ip_obj.is_loopback and port in BLOCKED_LOOPBACK_PORTS:
+            raise ValueError(f"Access to internal Krater service port :{port} is blocked for security.")
+    return urllib.parse.urlunparse(parsed)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_web_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+class _ReadableMarkdownParser(html.parser.HTMLParser):
+    """Zero-dependency HTML -> clean Markdown extractor tailored for technical docs & code pages."""
+
+    SKIP_TAGS = {"script", "style", "svg", "noscript", "template", "iframe", "canvas"}
+    BLOCK_TAGS = {"p", "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "tr", "ul", "ol", "dl", "dt", "dd", "hr"}
+
+    def __init__(self, base_url: str = ""):
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.skip_depth = 0
+        self.in_title = False
+        self.in_pre = 0
+        self.in_code = 0
+        self.link_href = ""
+        self.link_buf: list[str] = []
+        self.title = ""
+        self.meta_desc = ""
+        self.out: list[str] = []
+
+    def _emit(self, s: str):
+        if self.link_href:
+            self.link_buf.append(s)
+        else:
+            self.out.append(s)
+
+    def handle_starttag(self, tag: str, attrs):
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t in self.SKIP_TAGS:
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        if t == "title":
+            self.in_title = True
+        elif t == "meta":
+            name = (attr_map.get("name") or attr_map.get("property") or "").lower()
+            if name in ("description", "og:description") and not self.meta_desc:
+                self.meta_desc = attr_map.get("content", "").strip()
+        elif t in ("h1", "h2", "h3", "h4"):
+            lvl = int(t[1])
+            self._emit(f"\n\n{'#' * lvl} ")
+        elif t == "br":
+            self._emit("\n")
+        elif t == "hr":
+            self._emit("\n\n---\n\n")
+        elif t == "li":
+            self._emit("\n- ")
+        elif t == "pre":
+            self.in_pre += 1
+            self._emit("\n\n```\n")
+        elif t == "code":
+            self.in_code += 1
+            if not self.in_pre:
+                self._emit("`")
+        elif t in ("th", "td"):
+            self._emit(" | ")
+        elif t in self.BLOCK_TAGS:
+            self._emit("\n\n")
+        elif t == "a":
+            href = attr_map.get("href", "").strip()
+            if href and not href.startswith(("#", "javascript:", "mailto:")):
+                self.link_href = urllib.parse.urljoin(self.base_url, href) if self.base_url else href
+                self.link_buf = []
+
+    def handle_endtag(self, tag: str):
+        t = tag.lower()
+        if t in self.SKIP_TAGS:
+            self.skip_depth = max(0, self.skip_depth - 1)
+            return
+        if self.skip_depth:
+            return
+        if t == "title":
+            self.in_title = False
+        elif t in ("h1", "h2", "h3", "h4"):
+            self._emit("\n\n")
+        elif t == "pre":
+            self.in_pre = max(0, self.in_pre - 1)
+            self._emit("\n```\n\n")
+        elif t == "code":
+            if not self.in_pre and self.in_code > 0:
+                self._emit("`")
+            self.in_code = max(0, self.in_code - 1)
+        elif t == "a" and self.link_href:
+            label = re.sub(r"\s+", " ", "".join(self.link_buf)).strip()
+            href = self.link_href
+            self.link_href = ""
+            self.link_buf = []
+            if label:
+                self.out.append(f"[{label}]({href})")
+        elif t in self.BLOCK_TAGS:
+            self._emit("\n")
+
+    def handle_data(self, data: str):
+        if self.skip_depth or not data:
+            return
+        if self.in_title:
+            self.title += data
+            return
+        if self.in_pre:
+            self._emit(data)
+        else:
+            cleaned = re.sub(r"[ \t\r\f\v]+", " ", data.replace("\n", " "))
+            if cleaned:
+                self._emit(cleaned)
+
+    def get_markdown(self) -> tuple[str, str]:
+        title = re.sub(r"\s+", " ", self.title).strip()
+        raw = "".join(self.out)
+        # Preserve indentation inside fenced code blocks
+        rebuilt: list[str] = []
+        in_fence = False
+        raw_lines = raw.splitlines()
+        for rln in raw_lines:
+            if rln.strip().startswith("```"):
+                in_fence = not in_fence
+                rebuilt.append("```")
+            elif in_fence:
+                rebuilt.append(rln.rstrip())
+            else:
+                s = re.sub(r" {2,}", " ", rln).strip()
+                s = re.sub(r"^(\|\s*)+", "| ", s)
+                rebuilt.append(s)
+        text = "\n".join(rebuilt)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        if self.meta_desc and self.meta_desc not in text[:600]:
+            text = f"> {self.meta_desc}\n\n{text}".strip()
+        return title, text
+
+
+def _html_to_markdown(html_text: str, base_url: str = "") -> tuple[str, str]:
+    parser = _ReadableMarkdownParser(base_url=base_url)
+    parser.feed(html_text)
+    parser.close()
+    return parser.get_markdown()
+
+
+_WEBKIT_SNAPSHOT_SCRIPT = r"""
+import base64, io, ipaddress, json, re, socket, sys, urllib.parse, gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import GLib, Gtk, WebKit2
+
+target_url = sys.argv[1]
+want_shot = sys.argv[2] == "1"
+BLOCKED_PORTS = {8085, 8090, 4096}
+
+def allow_uri(raw):
+    p = urllib.parse.urlparse(raw or "")
+    if p.scheme in ("about", "data", "blob"):
+        return True
+    if p.scheme not in ("http", "https"):
+        return False
+    h = (p.hostname or "").strip().lower()
+    if not h:
+        return False
+    port = p.port or (443 if p.scheme == "https" else 80)
+    if h in ("localhost", "127.0.0.1", "::1", "0.0.0.0") and port in BLOCKED_PORTS:
+        return False
+    try:
+        for info in socket.getaddrinfo(h, port, proto=socket.IPPROTO_TCP):
+            ip_obj = ipaddress.ip_address(info[4][0].split("%")[0])
+            if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+                return False
+            if ip_obj.is_loopback and port in BLOCKED_PORTS:
+                return False
+    except Exception:
+        return False
+    return True
+
+ctx = WebKit2.WebContext.new_ephemeral()
+wv = WebKit2.WebView.new_with_context(ctx)
+st = wv.get_settings()
+st.set_enable_media(False)
+st.set_enable_webaudio(False)
+win = Gtk.OffscreenWindow()
+win.set_default_size(1280, 860)
+wv.set_size_request(1280, 860)
+win.add(wv)
+win.show_all()
+
+result = {"ok": False, "html": "", "png_b64": "", "error": ""}
+done = False
+captured = False
+
+def finish():
+    global done
+    if not done:
+        done = True
+        Gtk.main_quit()
+    return False
+
+def on_policy(view, decision, dtype):
+    if dtype in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+        uri = decision.get_navigation_action().get_request().get_uri()
+        if not allow_uri(uri):
+            result["error"] = f"Blocked restricted navigation target: {uri}"
+            decision.ignore()
+            GLib.idle_add(finish)
+            return True
+    return False
+
+def on_snap(view, res):
+    try:
+        surf = view.get_snapshot_finish(res)
+        buf = io.BytesIO()
+        surf.write_to_png(buf)
+        result["png_b64"] = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception as exc:
+        result["snap_error"] = str(exc)
+    finish()
+
+def on_js(view, res):
+    try:
+        val = view.evaluate_javascript_finish(res)
+        result["html"] = val.to_string() if val else ""
+        result["ok"] = True
+    except Exception as exc:
+        result["error"] = str(exc)
+    if want_shot:
+        view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, on_snap)
+    else:
+        finish()
+
+def capture_dom():
+    global captured
+    if captured or done:
+        return False
+    captured = True
+    wv.evaluate_javascript("document.documentElement ? document.documentElement.outerHTML : ''", -1, None, None, None, on_js)
+    return False
+
+def on_load(view, event):
+    if event == WebKit2.LoadEvent.FINISHED:
+        GLib.timeout_add(550, capture_dom)
+
+def on_fail(view, event, failing_uri, err):
+    if not result["error"]:
+        result["error"] = str(err)
+    GLib.timeout_add(50, finish)
+    return True
+
+wv.connect("decide-policy", on_policy)
+wv.connect("load-changed", on_load)
+wv.connect("load-failed", on_fail)
+GLib.timeout_add_seconds(14, capture_dom)
+GLib.timeout_add_seconds(17, finish)
+wv.load_uri(target_url)
+Gtk.main()
+sys.stdout.write(json.dumps(result))
+"""
+
+
+def _run_ephemeral_browser(url: str, capture_screenshot: bool = False) -> dict:
+    """Render a URL in an in-memory ephemeral WebKit2GTK context (or disposable headless Firefox/Chromium profile)."""
+    if _has_webkit2_offscreen():
+        proc = subprocess.Popen(
+            [sys.executable, "-c", _WEBKIT_SNAPSHOT_SCRIPT, url, "1" if capture_screenshot else "0"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=20)
+            if out and out.strip().startswith("{"):
+                data = json.loads(out.strip().splitlines()[-1])
+                dom_html = data.get("html") or ""
+                png_b64 = data.get("png_b64") or ""
+                img_data_url = f"data:image/png;base64,{png_b64}" if png_b64 else ""
+                if data.get("ok") or dom_html.strip() or img_data_url:
+                    title, md = _html_to_markdown(dom_html, base_url=url) if dom_html.strip() else ("", "")
+                    return {"ok": True, "title": title, "markdown": md, "image_data_url": img_data_url}
+                if data.get("error") and "Blocked restricted" in data["error"]:
+                    return {"ok": False, "error": data["error"]}
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.communicate()
+        except Exception:
+            pass
+
+    browser = None
+    for cand in ("firefox", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "brave-browser"):
+        p = shutil.which(cand)
+        if p:
+            browser = p
+            break
+    if not browser:
+        return {"ok": False, "error": "No local WebKit2GTK, Firefox, or Chromium renderer available."}
+
+    with tempfile.TemporaryDirectory(prefix="krater-web-") as tmp_dir:
+        profile_dir = Path(tmp_dir) / "profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        shot_path = Path(tmp_dir) / "page.png"
+        bname = Path(browser).name.lower()
+
+        def _exec(cmd_args: list[str], timeout_s: int = 18) -> tuple[int, str, str]:
+            proc = subprocess.Popen(
+                cmd_args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                out, err = proc.communicate(timeout=timeout_s)
+                return proc.returncode, out or "", err or ""
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.communicate()
+                return -1, "", f"Headless browser timed out after {timeout_s}s"
+
+        if "firefox" in bname:
+            img_data_url = ""
+            if capture_screenshot:
+                _exec([browser, "--headless", "--profile", str(profile_dir), f"--screenshot={shot_path}", "--window-size=1280,860", url], timeout_s=18)
+                if shot_path.is_file() and shot_path.stat().st_size > 0:
+                    b64 = base64.b64encode(shot_path.read_bytes()).decode("ascii")
+                    img_data_url = f"data:image/png;base64,{b64}"
+            # Fetch HTML cleanly via safe redirect opener alongside Firefox screenshot
+            dom_html = ""
+            try:
+                opener = urllib.request.build_opener(_SafeRedirectHandler)
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) KraterStudio/1.0"})
+                with opener.open(req, timeout=12) as resp:
+                    _validate_web_url(resp.geturl())
+                    dom_html = resp.read(MAX_WEB_RAW_BYTES).decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if not dom_html.strip() and not img_data_url:
+                return {"ok": False, "error": "Firefox headless screenshot failed."}
+            title, md = _html_to_markdown(dom_html, base_url=url) if dom_html.strip() else ("", "")
+            return {"ok": True, "title": title, "markdown": md, "image_data_url": img_data_url}
+
+        common_flags = [
+            browser,
+            "--headless=new",
+            f"--user-data-dir={profile_dir}",
+            "--incognito",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--mute-audio",
+            "--window-size=1280,860",
+        ]
+        img_data_url = ""
+        if capture_screenshot:
+            _exec([*common_flags, f"--screenshot={shot_path}", url], timeout_s=18)
+            if shot_path.is_file() and shot_path.stat().st_size > 0:
+                b64 = base64.b64encode(shot_path.read_bytes()).decode("ascii")
+                img_data_url = f"data:image/png;base64,{b64}"
+        rc, dom_html, err = _exec([*common_flags, "--dump-dom", url], timeout_s=16)
+        if not dom_html.strip() and not img_data_url:
+            return {"ok": False, "error": err.strip() or f"Headless render failed (exit {rc})"}
+        title, md = _html_to_markdown(dom_html, base_url=url) if dom_html.strip() else ("", "")
+        return {"ok": True, "title": title, "markdown": md, "image_data_url": img_data_url}
+
+
+def fetch_reference_url(raw_url: str, render_js: bool = False, capture_screenshot: bool = False) -> dict:
+    """Shared URL reader & visual inspector used by both Agent tools and /web or /snap chat attachments."""
+    try:
+        safe_url = _validate_web_url(raw_url)
+    except ValueError as exc:
+        return {"ok": False, "summary": "Blocked URL", "output": f"Error: {exc}", "error": str(exc)}
+
+    parsed = urllib.parse.urlparse(safe_url)
+    short_host = (parsed.netloc + parsed.path).rstrip("/")[:52] or safe_url[:52]
+
+    if capture_screenshot:
+        res = _run_ephemeral_browser(safe_url, capture_screenshot=True)
+        if not res.get("ok"):
+            return {"ok": False, "summary": f"inspect_webpage failed ({short_host})", "output": f"Error: {res.get('error')}", "error": res.get("error")}
+        title = res.get("title") or short_host
+        md = (res.get("markdown") or "").strip()
+        truncated = len(md) > MAX_WEB_CHARS
+        if truncated:
+            md = md[:MAX_WEB_CHARS] + f"\n\n... [page text truncated at {MAX_WEB_CHARS} chars]"
+        header = f"URL: {safe_url}\nTitle: {title}\nVisual Screenshot: Attached (1280x860 PNG)\n\n"
+        return {
+            "ok": True,
+            "url": safe_url,
+            "title": title,
+            "summary": f"Inspected {short_host} (screenshot + {len(md)} chars)",
+            "output": header + (md or "(No visible DOM text extracted — inspect visual screenshot)"),
+            "text": header + (md or ""),
+            "chars": len(md),
+            "image_data_url": res.get("image_data_url") or "",
+        }
+
+    if render_js:
+        res = _run_ephemeral_browser(safe_url, capture_screenshot=False)
+        if res.get("ok") and res.get("markdown"):
+            title = res.get("title") or short_host
+            md = res["markdown"]
+            if len(md) > MAX_WEB_CHARS:
+                md = md[:MAX_WEB_CHARS] + f"\n\n... [truncated at {MAX_WEB_CHARS} chars]"
+            out = f"URL: {safe_url}\nTitle: {title}\n\n{md}"
+            return {"ok": True, "url": safe_url, "title": title, "summary": f"Fetched {short_host} (JS DOM, {len(md)} chars)", "output": out, "text": out, "chars": len(out)}
+
+    opener = urllib.request.build_opener(_SafeRedirectHandler)
+    req = urllib.request.Request(
+        safe_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) KraterStudio/1.0",
+            "Accept": "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.5",
+        },
+    )
+    try:
+        with opener.open(req, timeout=14) as resp:
+            final_url = resp.geturl()
+            _validate_web_url(final_url)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            raw = resp.read(MAX_WEB_RAW_BYTES + 1)
+    except Exception as exc:
+        # Fallback to headless browser if a site blocks plain urllib or requires browser TLS/JS
+        if find_headless_browser():
+            res = _run_ephemeral_browser(safe_url, capture_screenshot=False)
+            if res.get("ok") and res.get("markdown"):
+                title = res.get("title") or short_host
+                md = res["markdown"][:MAX_WEB_CHARS]
+                out = f"URL: {safe_url}\nTitle: {title}\n\n{md}"
+                return {"ok": True, "url": safe_url, "title": title, "summary": f"Fetched {short_host} ({len(md)} chars)", "output": out, "text": out, "chars": len(out)}
+        return {"ok": False, "summary": f"fetch_webpage failed ({short_host})", "output": f"Error fetching {safe_url}: {exc}", "error": str(exc)}
+
+    if b"\x00" in raw[:2048] and "html" not in ctype and "json" not in ctype and "text" not in ctype:
+        return {
+            "ok": False,
+            "summary": f"Skipped binary URL ({short_host})",
+            "output": f"Error: URL returned non-text binary content ({ctype or 'binary'}).",
+            "error": f"URL returned binary content ({ctype or 'binary'})",
+        }
+
+    decoded = raw[:MAX_WEB_RAW_BYTES].decode("utf-8", errors="replace")
+    title = short_host
+    if "json" in ctype:
+        try:
+            pretty = json.dumps(json.loads(decoded), indent=2, ensure_ascii=False)
+            body_txt = f"```json\n{pretty}\n```"
+        except Exception:
+            body_txt = decoded
+    elif "html" in ctype or "<html" in decoded[:1000].lower() or "<!doctype html" in decoded[:1000].lower():
+        title, body_txt = _html_to_markdown(decoded, base_url=final_url)
+        # Auto-fallback to headless browser DOM dump if static HTML is an empty client-rendered SPA shell
+        if len(body_txt.strip()) < 220 and find_headless_browser():
+            res = _run_ephemeral_browser(final_url, capture_screenshot=False)
+            if res.get("ok") and len((res.get("markdown") or "").strip()) > len(body_txt.strip()):
+                title = res.get("title") or title
+                body_txt = res["markdown"]
+    else:
+        body_txt = decoded.strip()
+
+    title = title or short_host
+    if len(body_txt) > MAX_WEB_CHARS:
+        body_txt = body_txt[:MAX_WEB_CHARS] + f"\n\n... [truncated at {MAX_WEB_CHARS} chars]"
+    out = f"URL: {final_url}\nTitle: {title}\n\n{body_txt}"
+    return {
+        "ok": True,
+        "url": final_url,
+        "title": title,
+        "summary": f"Read {short_host} ({len(body_txt)} chars)",
+        "output": out,
+        "text": out,
+        "chars": len(out),
+    }
+
+
 def execute_web_search(searx_url: str, query: str) -> dict:
     q = (query or "").strip()
     if not q:
@@ -311,11 +892,23 @@ def execute_web_search(searx_url: str, query: str) -> dict:
         return {"ok": False, "summary": "web_search failed", "output": f"Error contacting local SearXNG at {searx_url}: {exc}"}
 
 
-def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "", sandbox: bool = True) -> dict:
+def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "", sandbox: bool = True, web_access: bool = False) -> dict:
     if name == "web_search":
         if not searx_url:
             return {"ok": False, "summary": "web_search disabled", "output": "Error: Local SearXNG web search is disabled."}
         return execute_web_search(searx_url, str(args.get("query", "")))
+    if name in ("fetch_webpage", "inspect_webpage"):
+        if not web_access:
+            return {
+                "ok": False,
+                "summary": f"{name} blocked (Web: Off)",
+                "output": "Error: External Web Access is currently Off (Air-Gapped). Enable 'Web: On' in Params or Hardware & Tools.",
+            }
+        return fetch_reference_url(
+            str(args.get("url", "")),
+            render_js=bool(args.get("render_js", False)),
+            capture_screenshot=(name == "inspect_webpage"),
+        )
     if not workspace_str or not workspace_str.strip():
         return {"ok": False, "summary": f"{name}: no workspace", "output": "Error: Set a workspace folder first."}
     ws = Path(os.path.expanduser(workspace_str.strip())).resolve()
