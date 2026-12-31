@@ -241,6 +241,46 @@ def _make_diff(old_text: str, new_text: str, rel_label: str) -> tuple[str, int, 
     return "\n".join(shown), added, removed
 
 
+def _smart_replace_text(content: str, target: str, replacement: str, first_only: bool = False) -> tuple[str | None, int]:
+    """Exact string replace with safe CRLF and trailing-whitespace fallback (only when unique)."""
+    if not target:
+        return None, 0
+    if target in content:
+        if first_only:
+            return content.replace(target, replacement, 1), 1
+        return content.replace(target, replacement), content.count(target)
+
+    # Fallback 1: CRLF <-> LF line-ending normalization
+    norm_t = target.replace("\r\n", "\n")
+    if "\r\n" in content and norm_t in content.replace("\r\n", "\n"):
+        crlf_t = norm_t.replace("\n", "\r\n")
+        crlf_r = replacement.replace("\r\n", "\n").replace("\n", "\r\n")
+        if crlf_t in content:
+            if first_only:
+                return content.replace(crlf_t, crlf_r, 1), 1
+            return content.replace(crlf_t, crlf_r), content.count(crlf_t)
+
+    # Fallback 2: Unique line-by-line match ignoring trailing spaces on each line (preserves leading indentation checks)
+    c_lines = content.splitlines(keepends=True)
+    t_lines = [ln.rstrip(" \t\r\n") for ln in norm_t.splitlines()]
+    if not t_lines:
+        return None, 0
+    n_t = len(t_lines)
+    c_stripped = [ln.rstrip(" \t\r\n") for ln in c_lines]
+    hits = [i for i in range(len(c_stripped) - n_t + 1) if c_stripped[i : i + n_t] == t_lines]
+    if len(hits) == 1:
+        idx = hits[0]
+        eol = "\r\n" if (c_lines[idx].endswith("\r\n")) else "\n"
+        rep_norm = replacement.replace("\r\n", "\n")
+        if rep_norm.endswith("\n"):
+            rep_final = rep_norm[:-1].replace("\n", eol) + eol
+        else:
+            rep_final = rep_norm.replace("\n", eol) + (eol if c_lines[idx + n_t - 1].endswith(("\n", "\r\n")) else "")
+        new_content = "".join(c_lines[:idx]) + rep_final + "".join(c_lines[idx + n_t :])
+        return new_content, 1
+    return None, 0
+
+
 def execute_web_search(searx_url: str, query: str) -> dict:
     q = (query or "").strip()
     if not q:
@@ -363,8 +403,10 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
             out = "\n".join(f"{i}: {ln}" for i, ln in enumerate(slice_lines, start))
             if len(out) > MAX_READ_CHARS:
                 out = out[:MAX_READ_CHARS] + "\n... (truncated)"
-            header = f"File: {fp.relative_to(ws)} (lines {start}-{min(end, total)} of {total})\n"
-            return {"ok": True, "summary": f"Read {fp.relative_to(ws)} ({start}-{min(end, total)}/{total})", "output": header + out}
+            actual_end = min(end, total)
+            more_hint = f" — {total - actual_end} more lines below (next start_line={actual_end + 1})" if actual_end < total else ""
+            header = f"File: {fp.relative_to(ws)} (lines {start}-{actual_end} of {total}{more_hint})\n"
+            return {"ok": True, "summary": f"Read {fp.relative_to(ws)} ({start}-{actual_end}/{total})", "output": header + out}
 
         if name == "write_file":
             rel = str(args.get("path", ""))
@@ -417,10 +459,9 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
                 return {"ok": False, "summary": f"edit_file {rel} (missing)", "output": f"File not found: {rel}"}
             rel_label = str(fp.relative_to(ws))
             old = fp.read_text(encoding="utf-8")
-            if not target or target not in old:
-                return {"ok": False, "summary": f"edit_file {rel_label} (target not found)", "output": "Error: exact target string not found in file. Read the target lines first to verify exact whitespace."}
-            count = old.count(target)
-            new = old.replace(target, replacement)
+            new, count = _smart_replace_text(old, target, replacement, first_only=False)
+            if new is None or count == 0:
+                return {"ok": False, "summary": f"edit_file {rel_label} (target not found)", "output": "Error: target string not found in file. Read the target lines first to verify exact indentation and lines."}
             fp.write_text(new, encoding="utf-8")
             diff_txt, added, removed = _make_diff(old, new, rel_label)
             backup = {"path": rel_label, "existed": True, "old_content": old if len(old) <= 250000 else None}
@@ -449,13 +490,14 @@ def execute_tool(workspace_str: str, name: str, args: dict, searx_url: str = "",
             for idx, item in enumerate(edits, 1):
                 t = str((item or {}).get("target", ""))
                 r = str((item or {}).get("replacement", ""))
-                if not t or t not in cur:
+                nxt, cnt = _smart_replace_text(cur, t, r, first_only=True)
+                if nxt is None or cnt == 0:
                     return {
                         "ok": False,
                         "summary": f"multi_edit_file {rel_label} (edit #{idx} not found)",
                         "output": f"Error: edit #{idx} target string not found in {rel_label}. No changes were written.",
                     }
-                cur = cur.replace(t, r, 1)
+                cur = nxt
             fp.write_text(cur, encoding="utf-8")
             diff_txt, added, removed = _make_diff(old, cur, rel_label)
             backup = {"path": rel_label, "existed": True, "old_content": old if len(old) <= 250000 else None}

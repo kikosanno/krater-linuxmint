@@ -50,16 +50,30 @@ MAX_DOC_CHARS = 120000
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 
 MODEL_PACK_CATALOG = [
-    {"id": "qwen4", "name": "Qwen4-35B-A3B NVFP4", "size": "~35 GB", "presets": ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"], "note": "Fastest all-rounder (360–738 tok/s) + DFlash 2"},
-    {"id": "qwen4-uncensored", "name": "Qwen4-35B-A3B Heretic v3", "size": "~45 GB", "presets": ["qwen4-uncensored-128k", "qwen4-uncensored-256k"], "note": "Uncensored Qwen4 + DFlash 2 (~90 GB peak during splice)"},
-    {"id": "glimmer", "name": "Muse Glimmer 1.5 30B", "size": "~20 GB", "presets": ["glimmer-128k", "glimmer-256k"], "note": "Compact 20 GB uncensored NVFP4 pack"},
-    {"id": "mistral", "name": "Mistral 5 Nano 95B-A7B", "size": "~60 GB", "presets": ["mistral5-nano-128k", "mistral5-nano-256k"], "note": "Large 95B MoE MXFP4 + EAGLE-3 drafter"},
+    {"id": "qwen4", "name": "Qwen4-35B-A3B NVFP4", "size": "~35 GB", "raw_file": "Qwen4-35B-A3B-NVFP4.basalt", "spliced_file": "Qwen4-35B-A3B-NVFP4-krater.basalt", "presets": ["qwen4-128k", "qwen4-256k", "qwen4-128k-busy"], "note": "Fastest all-rounder (360–738 tok/s) + DFlash 2"},
+    {"id": "qwen4-uncensored", "name": "Qwen4-35B-A3B Heretic v3", "size": "~45 GB", "raw_file": "Qwen4-35B-A3B-Uncensored-Heretic-v3-NVFP4.basalt", "spliced_file": "Qwen4-35B-A3B-Uncensored-Heretic-v3-NVFP4-krater.basalt", "presets": ["qwen4-uncensored-128k", "qwen4-uncensored-256k"], "note": "Uncensored Qwen4 + DFlash 2 (~90 GB peak during splice)"},
+    {"id": "glimmer", "name": "Muse Glimmer 1.5 30B", "size": "~20 GB", "raw_file": "", "spliced_file": "", "presets": ["glimmer-128k", "glimmer-256k"], "note": "Compact 20 GB uncensored NVFP4 pack"},
+    {"id": "mistral", "name": "Mistral 5 Nano 95B-A7B", "size": "~60 GB", "raw_file": "", "spliced_file": "", "presets": ["mistral5-nano-128k", "mistral5-nano-256k"], "note": "Large 95B MoE MXFP4 + EAGLE-3 drafter"},
 ]
+
+
+def read_engine_status() -> dict:
+    try:
+        with urllib.request.urlopen(f"http://{KRATER_HOST}:{KRATER_PORT}/v1/status", timeout=1.2) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return {
+            "engine_loaded": bool(d.get("loaded")),
+            "engine_loading": bool(d.get("loading")),
+            "engine_model": str(d.get("model") or ""),
+        }
+    except Exception:
+        return {"engine_loaded": False, "engine_loading": False, "engine_model": ""}
 
 
 def get_model_packs_status() -> list:
     repo_root = HERE.parent.parent
     cfg_path = repo_root / "krater/config.json"
+    models_dir = repo_root / "models"
     configured_presets = set()
     if cfg_path.exists():
         try:
@@ -78,7 +92,13 @@ def get_model_packs_status() -> list:
     out = []
     for item in MODEL_PACK_CATALOG:
         installed = any(p in configured_presets for p in item["presets"])
-        out.append({**item, "installed": installed})
+        reclaim_gb = 0.0
+        if item["raw_file"] and item["spliced_file"]:
+            raw_p = models_dir / item["raw_file"]
+            spl_p = models_dir / item["spliced_file"]
+            if raw_p.is_file() and spl_p.is_file():
+                reclaim_gb = round(raw_p.stat().st_size / (1024**3), 1)
+        out.append({**item, "installed": installed, "reclaim_gb": reclaim_gb})
     return out
 
 
@@ -290,15 +310,19 @@ HTML_TEMPLATE = r"""<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 :root {
-  --bg: #0b0d13; --rail: #090b10; --side: #0e1118; --bar: #0f121a; --foot: #0c0f16;
-  --panel: #131722; --card: #111520; --border: #1c2230; --border2: #283147;
+  --bg: #0a0c12; --rail: #080a0f; --side: #0d1017; --bar: #0e1119; --foot: #0b0e15;
+  --panel: #121621; --card: #10141e; --border: #19202e; --border2: #242e42;
   --text: #e5e7eb; --muted: #94a3b8; --dim: #64748b;
-  --accent: #6366f1; --accent2: #818cf8; --accent-soft: rgba(99,102,241,.2);
+  --accent: #6366f1; --accent2: #818cf8; --accent-soft: rgba(99,102,241,.18);
   --ok: #34d399; --err: #f87171;
-  --user-bg: #1b2234; --user-bd: #2b3550; --code-bg: #090c12;
+  --user-bg: #182032; --user-bd: #25304a; --code-bg: #080b10;
 }
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif}
-body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none}
+*::-webkit-scrollbar{width:6px;height:6px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:#1f273a;border-radius:999px}
+*::-webkit-scrollbar-thumb:hover{background:#313d59}
+body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-font-smoothing:antialiased}
 .wrap{flex:1;display:flex;min-height:0}
 
 /* Slim Left Icon Rail */
@@ -390,16 +414,16 @@ details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;borde
 .pane{flex:1;display:flex;flex-direction:column;min-height:0}
 .pane.hidden{display:none}
 
-/* Chat Stream — selectable text ONLY inside chatbox */
-.messages{flex:1;overflow-y:auto;padding:24px min(7%,64px);display:flex;flex-direction:column;gap:18px;user-select:text;-webkit-user-select:text;outline:none}
+/* Chat Stream — centered clean reading column, selectable text ONLY inside chatbox */
+.messages{flex:1;overflow-y:auto;padding:24px 28px;display:flex;flex-direction:column;align-items:center;gap:18px;user-select:text;-webkit-user-select:text;outline:none}
 .empty{margin:auto;text-align:center;max-width:540px;display:flex;flex-direction:column;align-items:center;gap:14px;color:var(--muted);user-select:none;-webkit-user-select:none}
-.empty h2{color:#fff;font-size:20px;font-weight:700}
+.empty h2{color:#fff;font-size:20px;font-weight:700;letter-spacing:-.2px}
 .empty p{font-size:13.5px;line-height:1.6}
 .qchips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:4px}
-.qchip{background:#131722;border:1px solid var(--border2);color:#cbd5e1;padding:6px 12px;border-radius:999px;font-size:12px;cursor:pointer;transition:all .14s}
+.qchip{background:#131722;border:1px solid var(--border);color:#cbd5e1;padding:6px 13px;border-radius:999px;font-size:12px;cursor:pointer;transition:all .14s}
 .qchip:hover{border-color:var(--accent);color:#fff;background:rgba(99,102,241,.14)}
-.uwrap{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:76%}
-.mu{background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 15px;border-radius:14px 14px 4px 14px;width:100%;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.uwrap{width:100%;max-width:900px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.mu{background:var(--user-bg);border:1px solid var(--user-bd);padding:11px 16px;border-radius:14px 14px 4px 14px;max-width:78%;width:fit-content;font-size:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
 .mu img{max-width:260px;border-radius:8px;margin-top:8px;display:block;cursor:zoom-in;border:1px solid var(--border2);transition:border-color .15s}
 .mu img:hover{border-color:var(--accent)}
 .uacts{display:flex;gap:4px;opacity:0;transition:opacity .14s;user-select:none;-webkit-user-select:none}
@@ -408,11 +432,13 @@ details.tpill pre{margin:4px 0 6px 6px;padding:8px 10px;background:#090c12;borde
 .lightbox.open{display:flex}
 .lightbox img{max-width:92vw;max-height:78vh;border-radius:10px;border:1px solid var(--border2);box-shadow:0 20px 60px rgba(0,0,0,.65)}
 .lb-bar{display:flex;gap:10px;align-items:center}
-.ma{background:var(--card);border:1px solid #1f2638;border-radius:14px;padding:16px 20px;display:flex;flex-direction:column;gap:10px;max-width:94%;width:100%}
+.ma{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 20px;display:flex;flex-direction:column;gap:10px;max-width:900px;width:100%;transition:border-color .15s}
+.ma:hover{border-color:#20293d}
 .ameta{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:11.5px;color:var(--muted);user-select:none;-webkit-user-select:none}
 .ameta-r{display:flex;align-items:center;gap:8px}
-.speed{color:var(--ok);font-weight:600}
-.mactions{display:flex;align-items:center;gap:6px;margin-top:4px;padding-top:8px;border-top:1px solid #1a2030;user-select:none;-webkit-user-select:none}
+.speed{color:var(--ok);font-weight:600;font-variant-numeric:tabular-nums}
+.mactions{display:flex;align-items:center;gap:6px;margin-top:2px;padding-top:8px;border-top:1px solid #161c2a;user-select:none;-webkit-user-select:none;opacity:.75;transition:opacity .15s}
+.ma:hover .mactions{opacity:1}
 .act-btn{background:transparent;border:1px solid transparent;color:var(--dim);padding:3px 8px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:all .12s}
 .act-btn:hover{background:#181f2e;border-color:var(--border2);color:var(--text)}
 .act-btn.good{background:rgba(52,211,153,.14);border-color:#34d399;color:#34d399}
@@ -451,8 +477,8 @@ details.think pre{margin-top:6px;padding:8px 12px;border-left:2px solid #2b3550;
 .codeblock pre code{background:none;padding:0;color:#e2e8f0}
 
 /* Composer */
-.comp-wrap{padding:10px min(7%,64px) 16px;flex-shrink:0}
-.cbox{background:var(--panel);border:1px solid var(--border2);border-radius:12px;padding:10px 13px;display:flex;flex-direction:column;gap:8px}
+.comp-wrap{padding:8px 28px 16px;flex-shrink:0;display:flex;justify-content:center}
+.cbox{width:100%;max-width:900px;background:var(--panel);border:1px solid var(--border2);border-radius:13px;padding:10px 13px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 26px rgba(0,0,0,.28);transition:border-color .15s}
 .cbox:focus-within{border-color:var(--accent)}
 textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;resize:none;outline:none;min-height:40px;max-height:180px;line-height:1.5;user-select:text;-webkit-user-select:text}
 .cbar{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -525,7 +551,10 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .foot{height:32px;background:var(--foot);border-top:1px solid var(--border);padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;color:var(--muted);flex-shrink:0;white-space:nowrap;overflow:hidden}
 .fgrp{display:flex;gap:12px;align-items:center;white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok);display:inline-block;margin-right:5px}
+.dot.standby{background:var(--accent2);box-shadow:0 0 6px rgba(129,140,248,.6)}
 .dot.off{background:var(--err);box-shadow:none}
+.ans-now-btn{background:rgba(99,102,241,.22);border:1px solid rgba(129,140,248,.5);color:#e0e7ff;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;margin-left:4px;transition:all .12s}
+.ans-now-btn:hover{background:var(--accent);color:#fff}
 .fbtn{background:#181f2e;border:1px solid var(--border2);color:#e2e8f0;padding:3px 10px;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer}
 .fbtn:hover{border-color:var(--accent);color:#fff}
 
@@ -595,6 +624,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;margin-left:auto">
+          <button class="pill-btn" id="jsonBtn" onclick="toggleJsonMode()" title="Grammar-constrained JSON output mode (Chat mode)">JSON: Off</button>
           <button class="pill-btn" onclick="exportChatMd()" title="Export active conversation as Markdown (.md)"><svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export .md</button>
           <button class="pill-btn" onclick="openAgentWindow()" title="Launch external OpenCode window">OpenCode ↗</button>
         </div>
@@ -772,7 +802,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
   <div class="fgrp">
     <span id="fSpeed">Ready</span>
     <span style="color:#a5b4fc;font-weight:600" id="fCpu">--</span>
-    <button class="fbtn" onclick="freeVram()">Free VRAM</button>
+    <button class="fbtn" id="fVramBtn" onclick="toggleVramLoad()">Free VRAM</button>
   </div>
 </div>
 <div class="lightbox" id="lightbox" onclick="if(event.target===this)closeLightbox()">
@@ -853,7 +883,10 @@ let pendingImgs = [];
 let pendingDocs = [];
 let securityPolicy = localStorage.getItem("krater_security_policy") || "auto";
 if (!["review", "auto", "turbo"].includes(securityPolicy)) securityPolicy = "auto";
+let jsonMode = localStorage.getItem("krater_json_mode") === "1";
 let abortCtrl = null;
+let activeClientReqId = "";
+let engineIsLoaded = false;
 let renamingId = null;
 let diskSyncTimer = null;
 let wsAgentsMd = "";
@@ -982,8 +1015,33 @@ function askActionApproval(aiCard, title, detail){
 }
 function syncCfgBtnState(){
   const hidden = document.getElementById("cfgBar").classList.contains("hidden");
-  const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single";
+  const active = !hidden || !!customSysPrompt || samplingTemp !== "auto" || pipelineMode !== "single" || jsonMode;
   document.getElementById("cfgBtn").classList.toggle("on", active);
+}
+function syncJsonBtn(){
+  const jb = document.getElementById("jsonBtn");
+  if(jb){
+    jb.textContent = jsonMode ? "JSON: On" : "JSON: Off";
+    jb.classList.toggle("on", jsonMode);
+  }
+  syncCfgBtnState();
+}
+function toggleJsonMode(){
+  jsonMode = !jsonMode;
+  localStorage.setItem("krater_json_mode", jsonMode ? "1" : "0");
+  syncJsonBtn();
+  toast(jsonMode ? "Grammar-constrained JSON output enabled (Chat mode)" : "JSON mode disabled");
+}
+async function answerNow(){
+  if(!activeClientReqId) return;
+  try{
+    const r = await apiFetch("/api/answer-now", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({request_id: activeClientReqId}),
+    });
+    if(r.ok) toast("Ending thinking — writing answer now!");
+  }catch(_){}
 }
 function toggleCfg(){
   document.getElementById("cfgBar").classList.toggle("hidden");
@@ -1230,6 +1288,11 @@ document.addEventListener("keydown", e => {
       return;
     }
   }
+  if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+    e.preventDefault();
+    openHelpModal();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
     e.preventDefault();
     newChat();
@@ -1381,8 +1444,10 @@ function renderDiffHtml(diffTxt){
 function inlineMd(s){
   return esc(s)
     .replace(/`([^`]+)`/g,"<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
-    .replace(/\*([^*\n]+)\*/g,"<i>$1</i>");
+    .replace(/\*\*(.+?)\*\*/g,"<b>$1</b>")
+    .replace(/~~(.+?)~~/g,"<s>$1</s>")
+    .replace(/\*([^*\n]+)\*/g,"<i>$1</i>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<span style="color:#818cf8;text-decoration:underline" title="$2">$1</span>');
 }
 function renderBlocks(text){
   const lines=text.split("\n");
@@ -1404,7 +1469,17 @@ function renderBlocks(text){
     }
     if(/^\s*[-*]\s+/.test(line)){
       let items=[];
-      while(i<lines.length && /^\s*[-*]\s+/.test(lines[i])){items.push(inlineMd(lines[i].replace(/^\s*[-*]\s+/,"")));i++}
+      while(i<lines.length && /^\s*[-*]\s+/.test(lines[i])){
+        let rawItem = lines[i].replace(/^\s*[-*]\s+/,"");
+        if(/^\[[xX]\]\s+/.test(rawItem)){
+          items.push(`<span style="color:var(--ok);margin-right:5px">✓</span>` + inlineMd(rawItem.replace(/^\[[xX]\]\s+/,"")));
+        } else if(/^\[\s\]\s+/.test(rawItem)){
+          items.push(`<span style="color:var(--dim);margin-right:5px">○</span>` + inlineMd(rawItem.replace(/^\[\s\]\s+/,"")));
+        } else {
+          items.push(inlineMd(rawItem));
+        }
+        i++;
+      }
       out+=`<ul>${items.map(it=>`<li>${it}</li>`).join("")}</ul>`;
       continue;
     }
@@ -1431,7 +1506,10 @@ function renderBlocks(text){
   return out;
 }
 function renderMd(txt){
-  const parts=txt.split(/```(\w*)\n?([\s\S]*?)```/g);
+  // Auto-close unclosed streaming fenced code blocks so live code never flickers as Markdown headings
+  const fenceCount = (txt.match(/```/g) || []).length;
+  const safeTxt = fenceCount % 2 === 1 ? (txt + "\n```") : txt;
+  const parts=safeTxt.split(/```(\w*)\n?([\s\S]*?)```/g);
   let out="";
   for(let i=0;i<parts.length;i++){
     if(i%3===0){
@@ -1440,13 +1518,29 @@ function renderMd(txt){
       const lang=parts[i]||"code", code=parts[i+1]||"";
       const cid="c"+Math.random().toString(36).slice(2,9);
       const codeBody = (lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch") ? renderDiffHtml(code) : esc(code);
-      out+=`<div class="codeblock"><div class="codehdr"><span>${esc(lang)}</span><button class="fbtn" onclick="copyCode('${cid}')">Copy</button></div><pre><code id="${cid}">${codeBody}</code></pre></div>`;
+      out+=`<div class="codeblock"><div class="codehdr"><span>${esc(lang)}</span><div style="display:flex;gap:6px"><button class="fbtn" onclick="saveCode('${cid}','${esc(lang)}')">Save</button><button class="fbtn" onclick="copyCode('${cid}')">Copy</button></div></div><pre><code id="${cid}">${codeBody}</code></pre></div>`;
       i++;
     }
   }
   return out;
 }
 function copyCode(id){navigator.clipboard.writeText(document.getElementById(id).textContent);toast("Code copied!")}
+function saveCode(id, lang){
+  const content = document.getElementById(id)?.textContent || "";
+  const extMap = {python:"py", py:"py", cpp:"cpp", "c++":"cpp", c:"c", rust:"rs", rs:"rs", go:"go", javascript:"js", js:"js", typescript:"ts", ts:"ts", json:"json", bash:"sh", sh:"sh", html:"html", css:"css", sql:"sql", yaml:"yml", md:"md"};
+  const ext = extMap[(lang||"").toLowerCase()] || "txt";
+  const filename = `snippet.${ext}`;
+  if(window.webkit?.messageHandlers?.kraterExport){
+    window.webkit.messageHandlers.kraterExport.postMessage(JSON.stringify({filename, content}));
+    return;
+  }
+  const blob = new Blob([content], {type: "text/plain;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast("Saved " + filename);
+}
 function copyMsg(idx){
   const c=chats.find(x=>x.id===curId);
   if(c&&c.messages[idx]){navigator.clipboard.writeText(c.messages[idx].text||"");toast("Copied to clipboard!")}
@@ -1506,10 +1600,18 @@ function retryReply(idx){
   runGeneration(c);
 }
 
+function togglePinChat(id, e){
+  e.stopPropagation();
+  const c = chats.find(x => x.id === id);
+  if(!c) return;
+  c.pinned = !c.pinned;
+  saveChats();renderHist();
+}
 function renderHist(){
   const el=document.getElementById("hist");el.innerHTML="";
   const q=(document.getElementById("histSearch")?.value || "").trim().toLowerCase();
-  const filtered = q ? chats.filter(c => (c.title||"").toLowerCase().includes(q) || (c.messages||[]).some(m => (m.text||"").toLowerCase().includes(q))) : chats;
+  const filtered = (q ? chats.filter(c => (c.title||"").toLowerCase().includes(q) || (c.messages||[]).some(m => (m.text||"").toLowerCase().includes(q))) : [...chats])
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
   const cnt = document.getElementById("histCount");
   if(cnt) cnt.textContent = chats.length ? String(filtered.length) : "";
   filtered.forEach(c=>{
@@ -1537,13 +1639,17 @@ function renderHist(){
     d.ondblclick=(ev)=>startRenameChat(c.id, ev);
     const sp=document.createElement("span");
     sp.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1";
-    sp.textContent=c.title;
+    sp.textContent=(c.pinned ? "★ " : "") + c.title;
+    if(c.pinned) sp.style.color="#c7d2fe";
     const acts=document.createElement("div");acts.className="sacts";
+    const bPin=document.createElement("button");bPin.className="sbtn";bPin.textContent="★";bPin.title=c.pinned?"Unpin session":"Pin session";
+    if(c.pinned) bPin.style.color="#a5b4fc";
+    bPin.onclick=(ev)=>togglePinChat(c.id, ev);
     const bRen=document.createElement("button");bRen.className="sbtn";bRen.textContent="✎";bRen.title="Rename session";
     bRen.onclick=(ev)=>startRenameChat(c.id, ev);
     const bDel=document.createElement("button");bDel.className="sbtn del";bDel.textContent="×";bDel.title="Delete session";
     bDel.onclick=(ev)=>delChat(c.id,ev);
-    acts.appendChild(bRen);acts.appendChild(bDel);
+    acts.appendChild(bPin);acts.appendChild(bRen);acts.appendChild(bDel);
     d.appendChild(sp);d.appendChild(acts);el.appendChild(d);
   });
 }
@@ -1676,7 +1782,12 @@ function patchAiCard(d, m, idx){
   const det=d.querySelector("details.think");
   if(m.thinking){
     det.style.display="block";
-    det.querySelector("summary").textContent=(m.live && !m.text)?`Thinking... (${m.thinkSec||"0.0"}s)`:`Thought${m.thinkSec?` for ${m.thinkSec}s`:""}`;
+    const sumNode = det.querySelector("summary");
+    if(m.live && !m.text){
+      sumNode.innerHTML = `<span>Thinking... (${esc(m.thinkSec||"0.0")}s)</span><button class="ans-now-btn" onclick="event.preventDefault();event.stopPropagation();answerNow()" title="End thinking now and immediately write the final answer">Answer Now →</button>`;
+    } else {
+      sumNode.textContent = `Thought${m.thinkSec?` for ${m.thinkSec}s`:""}`;
+    }
     det.querySelector("pre").textContent=m.thinking;
     if(m.live && !m.text && !det.dataset.userToggled) det.open=true;
     if(!m.live && !det.dataset.userToggled) det.open=false;
@@ -1867,10 +1978,32 @@ const SLASH_COMMANDS = [
   {cmd: "/plan", desc: "Explore workspace and write a step-by-step plan (no edits)"},
   {cmd: "/review", desc: "Audit current Git diff for bugs, edge cases, and regressions"},
   {cmd: "/test", desc: "Run the workspace build/test suite and fix any failures"},
+  {cmd: "/commit", desc: "Inspect git diff and craft a clean Git commit"},
   {cmd: "/learn", desc: "Append a reusable project rule to workspace AGENTS.md"},
   {cmd: "/compact", desc: "Summarize older turns to free context window"},
   {cmd: "/clear", desc: "Start a fresh conversation session"},
+  {cmd: "/help", desc: "Show keyboard shortcuts and slash command reference"},
 ];
+function openHelpModal(){
+  document.getElementById("revTitle").textContent = "Krater Studio — Shortcuts & Commands";
+  document.getElementById("revRevertBtn").style.display = "none";
+  document.getElementById("revBody").innerHTML = `
+    <div class="rev-file"><div class="rev-fhdr"><span>Keyboard Shortcuts</span></div><pre>Ctrl+N          Start new session
+Ctrl+B          Toggle conversations sidebar
+Ctrl+Shift+A    Switch between Chat and Coding Agent
+Ctrl+/          Open this Shortcuts &amp; Commands sheet
+Ctrl+V          Paste clipboard screenshot directly into chat
+Esc             Close modal / Stop active generation</pre></div>
+    <div class="rev-file"><div class="rev-fhdr"><span>Composer Mentions &amp; Slash Commands</span></div><pre>@filename       Fuzzy-search &amp; pin any workspace file into context
+/plan [task]    Read-only codebase exploration + live step checklist
+/review         Audit uncommitted Git diff for bugs &amp; regressions
+/test           Run build/test suite and fix any failures
+/commit         Inspect git status/diff and create a clean commit
+/learn &lt;rule&gt;   Save a persistent project rule to workspace AGENTS.md
+/compact        Summarize older messages to free context tokens
+/clear          Start a fresh session</pre></div>`;
+  document.getElementById("revOverlay").classList.add("open");
+}
 
 const acPopEl = document.getElementById("acPop");
 function hideAc(){ acItems = []; acIndex = 0; acPopEl.classList.remove("open"); acPopEl.innerHTML = ""; }
@@ -1964,6 +2097,15 @@ async function handleSlashCommand(raw){
   const parts = raw.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
   const rest = raw.trim().slice(cmd.length).trim();
+  if(cmd === "/help"){
+    openHelpModal();
+    return true;
+  }
+  if(cmd === "/commit"){
+    if(appMode !== "agent") setMode("agent");
+    promptEl.value = `Inspect git_status and git_diff, verify no secrets or temporary debug files are included, and stage + commit the changes with a concise, accurate commit message.${rest ? " Hint: " + rest : ""}`;
+    return false;
+  }
   if(cmd === "/clear"){
     newChat();
     toast("Started fresh session");
@@ -2260,13 +2402,14 @@ async function runSingleTurn(c, opts){
     document.getElementById("sendBtn").textContent="Send Now ↵";
   }
   const t0=performance.now();
-  let tFirst=null, tFirstAnswer=null, tThinkStart=null, totalToks=0, totalGenMs=0, thinkLoopAborted=false;
+  let tFirst=null, tFirstAnswer=null, tThinkStart=null, totalToks=0, totalGenMs=0, thinkLoopAborted=false, autoSteered=false;
+  let lastCachedToks=0, lastPromptToks=0, prefillProgressActive=false;
 
   const waitTimer = setInterval(()=>{
-    if(!tFirst && aiMsg.live){
+    if(!tFirst && aiMsg.live && !prefillProgressActive){
       const sec=((performance.now()-t0)/1000).toFixed(1);
       const prefix = opts.roleLabel ? `${opts.roleLabel}: ` : "";
-      aiMsg.status = sec > 2.0 ? `${prefix}Loading model into VRAM... (${sec}s)` : `${prefix}Starting... (${sec}s)`;
+      aiMsg.status = (!engineIsLoaded && sec > 1.5) ? `${prefix}Loading model into VRAM... (${sec}s)` : `${prefix}Starting... (${sec}s)`;
       schedulePatch();
     }
   }, 250);
@@ -2277,19 +2420,28 @@ async function runSingleTurn(c, opts){
   const recentToolSigs = [];
   try{
     for(let step=0; step<MAX_STEPS; step++){
-      const body={model:curModel,messages:apiMsgs,stream:true,stream_options:{include_usage:true},reasoning_effort:effort};
+      const body={model:curModel,messages:apiMsgs,stream:true,return_progress:true,stream_options:{include_usage:true},reasoning_effort:effort};
       if(effort === "none") body.chat_template_kwargs={enable_thinking:false};
+      // Apply Qwen4 calibrated narrow GPU sampler defaults (top_p=0.95, top_k=20)
+      if(curModel.toLowerCase().includes("qwen4")){
+        body.top_p = 0.95;
+        body.top_k = 20;
+      }
       if(tempVal !== "auto"){
         const tv = parseFloat(tempVal);
         if(!Number.isNaN(tv)) body.temperature = tv;
       }
+      let hasTools = false;
       if(isAgent && agentTools.length){
         let tset = (searxEnabled && webSearchTool) ? [...agentTools, webSearchTool] : [...agentTools];
         if(opts.allowedTools){
           const allow = new Set(opts.allowedTools);
           tset = tset.filter(t => allow.has(t.function?.name));
         }
-        if(tset.length) body.tools = tset;
+        if(tset.length){ body.tools = tset; hasTools = true; }
+      }
+      if(!hasTools && jsonMode){
+        body.response_format = {type: "json_object"};
       }
 
       // Prevent hitting 128K context wall during huge multi-file agent runs by compacting very old tool outputs
@@ -2304,7 +2456,19 @@ async function runSingleTurn(c, opts){
         }
       }
 
-      const res=await apiFetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:myCtrl.signal});
+      const clientReqId = `kr_${c.id}_${Date.now()}_${step}`;
+      activeClientReqId = clientReqId;
+      const sessionKey = opts.roleLabel ? `kr_${c.id}_${opts.roleClass||'stage'}` : `kr_${c.id}`;
+      const res=await apiFetch("/api/chat",{
+        method:"POST",
+        headers:{
+          "Content-Type":"application/json",
+          "X-Krater-Session": sessionKey,
+          "X-Krater-Req-Id": clientReqId,
+        },
+        body:JSON.stringify(body),
+        signal:myCtrl.signal
+      });
       if(!res.ok){
         let detail = "HTTP " + res.status;
         try {
@@ -2328,14 +2492,29 @@ async function runSingleTurn(c, opts){
         for(const line of lines){
           if(!line.startsWith("data: {")) continue;
           const j=JSON.parse(line.slice(6));
-          if(j.usage?.completion_tokens) stepToks=j.usage.completion_tokens;
+          if(j.prompt_progress && !tFirst){
+            const pp = j.prompt_progress;
+            if(pp.total > 0){
+              prefillProgressActive = true;
+              const pct = Math.min(100, Math.round((pp.processed / pp.total) * 100));
+              const fmtK = n => n >= 1000 ? `${(n/1000).toFixed(1)}K` : String(n);
+              const prefix = opts.roleLabel ? `${opts.roleLabel}: ` : "";
+              aiMsg.status = `${prefix}Reading prompt · ${fmtK(pp.processed)} / ${fmtK(pp.total)} tok (${pct}%)`;
+              schedulePatch();
+            }
+          }
+          if(j.usage){
+            if(j.usage.completion_tokens) stepToks = j.usage.completion_tokens;
+            if(j.usage.prompt_tokens) lastPromptToks = j.usage.prompt_tokens;
+            if(j.usage.prompt_tokens_details?.cached_tokens != null) lastCachedToks = j.usage.prompt_tokens_details.cached_tokens;
+          }
           const d=j.choices?.[0]?.delta;
           if(d){
             const rc=d.reasoning_content||d.reasoning||"";
             const ct=d.content||"";
             if(rc||ct){
               const now=performance.now();
-              if(!tFirst) tFirst=now;
+              if(!tFirst){ tFirst=now; engineIsLoaded=true; }
               if(!stepFirst) stepFirst=now;
               stepLast=now; stepChunks++; aiMsg.status="";
               if(rc){
@@ -2343,10 +2522,16 @@ async function runSingleTurn(c, opts){
                 aiMsg.thinking+=rc;
                 aiMsg.thinkSec=((now-tThinkStart)/1000).toFixed(1);
                 if(stepChunks % 24 === 0 && detectThinkingLoop(aiMsg.thinking)){
-                  thinkLoopAborted = true;
-                  aiMsg.text += `\n\n*Stopped repetitive thinking loop automatically — try switching Think to Low/Off or clicking Retry.*`;
-                  try { await reader.cancel(); } catch(_) {}
-                  break;
+                  if(!autoSteered){
+                    autoSteered = true;
+                    answerNow();
+                    toast("Detected repetitive thinking — steering engine to answer now");
+                  } else if(aiMsg.thinking.length > 18000){
+                    thinkLoopAborted = true;
+                    aiMsg.text += `\n\n*Stopped repetitive thinking loop automatically — try switching Think to Low/Off or clicking Retry.*`;
+                    try { await reader.cancel(); } catch(_) {}
+                    break;
+                  }
                 }
               }
               if(ct){
@@ -2482,8 +2667,10 @@ async function runSingleTurn(c, opts){
       const ttft=((tFirst-t0)/1000).toFixed(2);
       const tps=totalToks>1?((totalToks-1)/dt).toFixed(1):(totalToks/dt).toFixed(1);
       const stepNote = aiMsg.toolLogs.length ? ` · ${aiMsg.toolLogs.length} tools` : "";
+      const cachePct = (lastPromptToks > 64 && lastCachedToks > 0) ? Math.round((lastCachedToks / lastPromptToks) * 100) : 0;
+      const cacheNote = cachePct >= 10 ? ` · ${cachePct}% cached` : "";
       const ansNote = (tFirstAnswer && tThinkStart && (tFirstAnswer - tFirst) > 350) ? ` · Answer ${((tFirstAnswer - t0)/1000).toFixed(1)}s` : "";
-      aiMsg.meta=`${tps} tok/s · ${totalToks} tok${stepNote} · TTFT ${ttft}s${ansNote}`;
+      aiMsg.meta=`${tps} tok/s · ${totalToks} tok${stepNote}${cacheNote} · TTFT ${ttft}s${ansNote}`;
       document.getElementById("fSpeed").textContent=`${tps} tok/s`;
       document.getElementById("fSpeed").style.color="var(--ok)";
     }
@@ -2492,6 +2679,7 @@ async function runSingleTurn(c, opts){
     else aiMsg.text+=`\n[Error: ${err.message}]`;
   }finally{
     clearInterval(waitTimer);
+    activeClientReqId = "";
     aiMsg.live=false;aiMsg.status="";
     aiMsg.workSec=((performance.now()-t0)/1000).toFixed(1);
     if(ownsCtrl && abortCtrl===myCtrl){
@@ -2509,6 +2697,16 @@ async function runSingleTurn(c, opts){
 }
 
 async function freeVram(){toast("Unloading model from VRAM...");const r=await apiFetch("/api/unload",{method:"POST"});toast(r.ok?"VRAM freed!":"Could not unload");pollStatus()}
+async function warmLoadModel(){
+  toast(`Warming ${curModel} into VRAM...`);
+  const r = await apiFetch("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({model:curModel})});
+  toast(r.ok ? `${curModel} loaded into VRAM!` : "Could not warm load model");
+  pollStatus();
+}
+function toggleVramLoad(){
+  if(engineIsLoaded) freeVram();
+  else warmLoadModel();
+}
 async function openAgentWindow(){const r=await apiFetch("/api/open-agent",{method:"POST"});toast(r.ok?"Opened OpenCode Agent window":"OpenCode is not installed")}
 async function svcAction(act){toast(act==="restart"?"Restarting services...":"Stopping services...");await apiFetch("/api/service?action="+encodeURIComponent(act),{method:"POST"});setTimeout(pollStatus,1500)}
 async function copyPw(){
@@ -2528,8 +2726,13 @@ async function pollStatus(){
   try{
     const r=await apiFetch("/api/status");if(!r.ok) return;
     const d=await r.json();
-    document.getElementById("fDot").classList.toggle("off",!d.krater_active);
-    document.getElementById("fState").textContent=d.krater_active?"Online":"Stopped";
+    engineIsLoaded = !!d.engine_loaded;
+    const dot = document.getElementById("fDot");
+    dot.classList.toggle("off", !d.krater_active);
+    dot.classList.toggle("standby", !!d.krater_active && !d.engine_loaded);
+    document.getElementById("fState").textContent = !d.krater_active ? "Stopped" : (d.engine_loading ? "Loading..." : (d.engine_loaded ? "Loaded" : "Standby"));
+    const fvBtn = document.getElementById("fVramBtn");
+    if(fvBtn) fvBtn.textContent = d.engine_loaded ? "Free VRAM" : "Warm Load";
     const vtxt=`${d.vram_used_gib} / ${d.vram_total_gib} GiB`;
     document.getElementById("fVram").textContent=vtxt;
     document.getElementById("hwVram").textContent=vtxt;
@@ -2689,12 +2892,29 @@ async function loadModelPacks(){
     if(!r.ok) return;
     const d = await r.json();
     el.innerHTML = (d.packs || []).map(p => {
+      const reclaimBtn = p.reclaim_gb > 0
+        ? `<button class="pill-btn" style="margin-right:8px;color:#fcd34d" onclick="reclaimPackDisk('${esc(p.id)}', ${p.reclaim_gb})">Reclaim ${p.reclaim_gb} GB</button>`
+        : "";
       const st = p.installed
-        ? `<span style="color:var(--ok);font-weight:600;font-size:11.5px">Installed</span>`
+        ? `${reclaimBtn}<span style="color:var(--ok);font-weight:600;font-size:11.5px">Installed</span>`
         : `<button class="pill-btn" onclick="installModelPack('${esc(p.id)}')">Install (${esc(p.size)})</button>`;
-      return `<div class="pack-row"><div><b>${esc(p.name)}</b> <span style="color:var(--dim)">· ${esc(p.size)}</span><div style="color:var(--muted);font-size:11.5px;margin-top:2px">${esc(p.note)}</div></div><div>${st}</div></div>`;
+      return `<div class="pack-row"><div><b>${esc(p.name)}</b> <span style="color:var(--dim)">· ${esc(p.size)}</span><div style="color:var(--muted);font-size:11.5px;margin-top:2px">${esc(p.note)}</div></div><div style="display:flex;align-items:center">${st}</div></div>`;
     }).join("");
   }catch(_){}
+}
+async function reclaimPackDisk(packId, gb){
+  const r = await apiFetch("/api/model-cleanup", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({pack: packId}),
+  });
+  const d = await r.json();
+  if(d.ok){
+    toast(`Reclaimed ${gb} GB (removed unspliced base download)`);
+    loadModelPacks();
+  } else {
+    toast(d.error || "Cleanup failed");
+  }
 }
 
 async function installModelPack(packId){
@@ -2746,6 +2966,7 @@ async function loadTools(){
 document.getElementById("wsInput").value = workspaceDir;
 document.getElementById("sysPromptInput").value = customSysPrompt;
 syncThinkBtn();
+syncJsonBtn();
 setTemp(samplingTemp);
 renderSecurityPolicy();
 renderPipelineUi();
@@ -2834,6 +3055,10 @@ class Handler(BaseHTTPRequestHandler):
             stats["krater_active"] = service_active("krater.service")
             stats["opencode_active"] = service_active("krater-opencode.service")
             stats["sandbox_available"] = bool(BWRAP_BIN)
+            if stats["krater_active"]:
+                stats.update(read_engine_status())
+            else:
+                stats.update({"engine_loaded": False, "engine_loading": False, "engine_model": ""})
             self._send_json(stats)
         elif self.path == "/api/chats":
             if not self._check_csrf():
@@ -2906,9 +3131,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "invalid payload size"}, 413)
                 return
             body = self.rfile.read(length)
+            fwd_headers = {"Content-Type": "application/json"}
+            sess = (self.headers.get("X-Krater-Session") or "").strip()[:128]
+            req_id = (self.headers.get("X-Krater-Req-Id") or "").strip()[:128]
+            if sess:
+                fwd_headers["X-Session-Id"] = sess
+                fwd_headers["X-Session-Conversations"] = "1"
+            if req_id:
+                fwd_headers["X-Client-Request-Id"] = req_id
             conn = http.client.HTTPConnection(KRATER_HOST, KRATER_PORT, timeout=600)
             try:
-                conn.request("POST", "/v1/chat/completions", body=body, headers={"Content-Type": "application/json"})
+                conn.request("POST", "/v1/chat/completions", body=body, headers=fwd_headers)
                 resp = conn.getresponse()
                 self.send_response(resp.status)
                 self._add_security_headers()
@@ -2955,6 +3188,70 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 502)
+        elif parsed.path == "/api/load":
+            length = int(self.headers.get("Content-Length", "0"))
+            model_payload = b"{}"
+            if 0 < length <= 2048:
+                try:
+                    d = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if d.get("model"):
+                        model_payload = json.dumps({"model": str(d["model"])}).encode("utf-8")
+                except Exception:
+                    pass
+            try:
+                req = urllib.request.Request(
+                    f"http://{KRATER_HOST}:{KRATER_PORT}/v1/load",
+                    data=model_payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=180):
+                    pass
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 502)
+        elif parsed.path == "/api/answer-now":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 2048:
+                self._send_json({"ok": False, "error": "invalid payload"}, 400)
+                return
+            try:
+                d = json.loads(self.rfile.read(length).decode("utf-8"))
+                rid = str(d.get("request_id", "")).strip()
+                req = urllib.request.Request(
+                    f"http://{KRATER_HOST}:{KRATER_PORT}/v1/answer_now",
+                    data=json.dumps({"request_id": rid}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    resp_data = json.loads(r.read().decode("utf-8"))
+                self._send_json({"ok": True, **resp_data})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+        elif parsed.path == "/api/model-cleanup":
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 2048:
+                self._send_json({"ok": False, "error": "invalid payload"}, 400)
+                return
+            try:
+                d = json.loads(self.rfile.read(length).decode("utf-8"))
+                pack_id = str(d.get("pack", "")).strip()
+                item = next((p for p in MODEL_PACK_CATALOG if p["id"] == pack_id), None)
+                if not item or not item["raw_file"] or not item["spliced_file"]:
+                    self._send_json({"ok": False, "error": "no cleanup needed for this pack"}, 400)
+                    return
+                models_dir = HERE.parent.parent / "models"
+                raw_p = models_dir / item["raw_file"]
+                spl_p = models_dir / item["spliced_file"]
+                if not spl_p.is_file():
+                    self._send_json({"ok": False, "error": "spliced model not present yet"}, 400)
+                    return
+                if raw_p.is_file():
+                    raw_p.unlink()
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
         elif parsed.path == "/api/open-agent":
             launcher = HERE / "launch_agent.sh"
             if not launcher.exists():
