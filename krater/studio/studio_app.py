@@ -339,8 +339,9 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 .rail-bot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}
 
 /* Session Sidebar */
-.side{width:242px;background:var(--side);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:9px;flex-shrink:0}
+.side{width:236px;background:var(--side);border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:9px;flex-shrink:0}
 .side.collapsed{display:none}
+@media (max-width:960px){.side{width:204px;padding:10px}}
 .newb{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:9px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}
 .newb:hover{filter:brightness(1.1)}
 .ssearch{background:#131722;border:1px solid #222a3c;color:var(--text);padding:6px 9px;border-radius:7px;font-size:12px;outline:none;width:100%;user-select:text;-webkit-user-select:text}
@@ -365,15 +366,16 @@ body{background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direc
 
 /* Main Area */
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
-.subbar{height:42px;background:var(--bar);border-bottom:1px solid var(--border);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;flex-shrink:0;white-space:nowrap;overflow:hidden}
-.sub-left{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.subbar{height:42px;background:var(--bar);border-bottom:1px solid var(--border);padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;flex-shrink:0;white-space:nowrap;overflow:hidden}
+.sub-left{display:flex;align-items:center;gap:7px;flex:1 1 0;min-width:0;overflow:hidden}
 #subTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sub-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
-@media (max-width:780px){
-  .subbar{padding:0 10px;gap:8px}
+#subModel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
+@media (max-width:920px){
   .ctx-badge{display:none}
 }
-@media (max-width:650px){
+@media (max-width:820px){
+  .subbar{padding:0 10px;gap:6px}
   #subModel,#subModelDot{display:none}
 }
 .ctx-badge{font-size:11px;color:var(--dim);background:#141824;border:1px solid var(--border);padding:2px 7px;border-radius:999px;font-family:'JetBrains Mono',monospace}
@@ -492,27 +494,43 @@ details.think pre{margin-top:6px;padding:8px 12px;border-left:2px solid #2b3550;
 .codeblock pre code{background:none;padding:0;color:#e2e8f0}
 
 /* Composer */
-.comp-wrap{padding:8px 28px 16px;flex-shrink:0;display:flex;justify-content:center}
-.cbox{width:100%;max-width:900px;background:var(--panel);border:1px solid var(--border2);border-radius:13px;padding:10px 13px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 26px rgba(0,0,0,.28);transition:border-color .15s}
+.comp-wrap{padding:8px 20px 14px;flex-shrink:0;display:flex;justify-content:center}
+.cbox{width:100%;max-width:900px;background:var(--panel);border:1px solid var(--border2);border-radius:13px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 26px rgba(0,0,0,.28);transition:border-color .15s}
 .cbox:focus-within{border-color:var(--accent)}
-textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;resize:none;outline:none;min-height:40px;max-height:180px;line-height:1.5;user-select:text;-webkit-user-select:text}
-.cbar{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cbox.gate-active{border-color:rgba(99,102,241,.65);box-shadow:0 0 0 1px rgba(99,102,241,.2),0 8px 26px rgba(0,0,0,.3)}
+textarea{width:100%;background:transparent;border:none;color:var(--text);font-size:14px;resize:none;outline:none;min-height:38px;max-height:180px;line-height:1.5;user-select:text;-webkit-user-select:text}
+.cbar{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:nowrap}
+.cbar-l,.cbar-r{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.icon-pill{background:transparent;border:1px solid transparent;color:var(--muted);padding:5px 8px;border-radius:7px;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all .14s;flex-shrink:0}
+.icon-pill:hover{background:#181f2e;border-color:var(--border);color:#fff}
+.icon-pill.on{background:var(--accent-soft);border-color:rgba(99,102,241,.45);color:#c7d2fe}
+@media (max-width:860px){.icon-pill .ip-lbl{display:none}.icon-pill{padding:6px 7px}}
 .img-prev{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .img-prev img{height:52px;border-radius:6px;border:1px solid var(--border2);cursor:pointer}
 .doc-pill{display:inline-flex;align-items:center;gap:6px;background:#161c2b;border:1px solid var(--border2);color:#cbd5e1;padding:4px 9px;border-radius:7px;font-size:11.5px;cursor:pointer}
 .doc-pill:hover{border-color:var(--err);color:#fff}
 .u-docs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .u-doc{display:inline-flex;align-items:center;gap:5px;background:#111624;border:1px solid var(--border2);color:#a5b4fc;padding:3px 8px;border-radius:6px;font-size:11.5px;font-family:'JetBrains Mono',monospace}
-.approve-bar{background:#161926;border:1px solid rgba(245,158,11,.5);border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.approve-bar{background:#131724;border:1px solid rgba(245,158,11,.42);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
 .approve-bar code{display:block;background:#090c12;border:1px solid var(--border2);padding:6px 9px;border-radius:6px;color:#fcd34d;font-family:'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-all}
 .approve-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.gate-card{width:100%;max-width:900px;background:#121726;border:1px solid rgba(99,102,241,.55);border-radius:12px;padding:13px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 26px rgba(0,0,0,.35)}
-.gate-hdr{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#e0e7ff}
-.gate-sub{font-size:12px;color:var(--muted);line-height:1.45}
-.gate-opts{display:flex;flex-wrap:wrap;gap:6px}
-.gate-opt{background:#181f33;border:1px solid var(--border2);color:#e2e8f0;padding:5px 11px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;transition:all .12s}
-.gate-opt:hover{border-color:var(--accent);background:var(--accent-soft);color:#fff}
-.gate-in{width:100%;background:#0b0f18;border:1px solid var(--border2);color:var(--text);padding:8px 11px;border-radius:8px;font-size:13px;outline:none;user-select:text;-webkit-user-select:text}
+/* Antigravity-style minimal Plan Review & Interactive Question Cards */
+.plan-gate{width:100%;max-width:900px;background:#10141f;border:1px solid #222b40;border-radius:11px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pg-left{display:flex;align-items:center;gap:10px;min-width:0}
+.pg-ico{width:28px;height:28px;border-radius:7px;background:rgba(99,102,241,.14);border:1px solid rgba(99,102,241,.3);color:#a5b4fc;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.pg-txt{min-width:0}
+.pg-title{font-size:12.5px;font-weight:600;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg-sub{font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.pg-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.gate-card{width:100%;max-width:900px;background:#10141f;border:1px solid #232c42;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+.gate-hdr{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#e2e8f0}
+.gate-sub{font-size:13px;color:var(--text);line-height:1.5}
+.gate-opts{display:flex;flex-direction:column;gap:5px}
+.gate-opt{background:#151a29;border:1px solid var(--border);color:#e2e8f0;padding:8px 11px;border-radius:8px;font-size:12.5px;font-weight:500;cursor:pointer;text-align:left;display:flex;align-items:center;gap:9px;transition:all .12s;width:100%}
+.gate-opt:hover{border-color:var(--accent);background:rgba(99,102,241,.14);color:#fff}
+.gate-num{width:19px;height:19px;border-radius:5px;background:#1e2538;color:#94a3b8;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.gate-opt:hover .gate-num{background:var(--accent);color:#fff}
+.gate-in{width:100%;background:#0b0f18;border:1px solid var(--border2);color:var(--text);padding:7px 10px;border-radius:8px;font-size:12.5px;outline:none;user-select:text;-webkit-user-select:text}
 .gate-in:focus{border-color:var(--accent)}
 .pack-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px}
 .pack-row:last-child{border-bottom:none}
@@ -558,9 +576,11 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
 .rev-file{background:#090c12;border:1px solid #1e2536;border-radius:9px;overflow:hidden}
 .rev-fhdr{padding:6px 12px;background:#121725;border-bottom:1px solid #1e2536;font-size:12px;font-family:'JetBrains Mono',monospace;color:#cbd5e1;display:flex;justify-content:space-between}
 .rev-file pre{padding:10px 12px;margin:0;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.5;overflow-x:auto;white-space:pre-wrap}
-.send{background:var(--accent);color:#fff;border:none;padding:7px 16px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer}
+.send{background:var(--accent);color:#fff;border:none;padding:6px 14px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;gap:5px;transition:background .14s}
 .send:hover{background:var(--accent2)}
 .send:disabled{opacity:.5;cursor:default}
+.stop-ic{background:#1a2030;border:1px solid var(--border2);color:#e2e8f0;width:30px;height:30px;border-radius:8px;cursor:pointer;display:none;align-items:center;justify-content:center;flex-shrink:0;transition:all .14s}
+.stop-ic:hover{border-color:var(--err);color:var(--err);background:rgba(248,113,113,.12)}
 
 /* Agent & Hardware Cards */
 .center-card{margin:auto;width:min(560px,92%);background:var(--card);border:1px solid var(--border2);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px}
@@ -716,11 +736,11 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
           </div>
           <textarea id="prompt" placeholder="Message local LLM... (Type @ to mention workspace files, / for commands, Ctrl+V image)"></textarea>
           <div class="cbar">
-            <div style="display:flex;gap:8px;align-items:center">
-              <label class="pill-btn" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Attach<input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
-              <button class="pill-btn" id="urlBarBtn" onclick="toggleUrlBar()" title="Point Qwen4 to a reference website or local dev server URL (also /web or /snap)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>URL</button>
+            <div class="cbar-l">
+              <label class="icon-pill" style="cursor:pointer" title="Attach images, PDFs, or text/code files"><svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="ip-lbl">Attach</span><input type="file" id="imgFile" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.cpp,.c,.h,.hpp,.rs,.go,.sh,.yaml,.yml,.toml,.log" multiple hidden onchange="attachFiles(event)"></label>
+              <button class="icon-pill" id="urlBarBtn" onclick="toggleUrlBar()" title="Point Qwen4 to a reference website or local dev server URL (/web or /snap)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="ip-lbl">URL</span></button>
             </div>
-            <div style="display:flex;gap:8px;align-items:center">
+            <div class="cbar-r">
               <div class="sec-wrap" id="secWrap">
                 <button class="pill-btn" id="secBtn" onclick="toggleSecPop(event)" title="Agent Execution &amp; Sandbox Policy"></button>
                 <div class="sec-pop" id="secPop">
@@ -742,7 +762,7 @@ textarea{width:100%;background:transparent;border:none;color:var(--text);font-si
                   </button>
                 </div>
               </div>
-              <button class="pill-btn" id="stopBtn" onclick="stopGen()" style="display:none">Stop</button>
+              <button class="stop-ic" id="stopBtn" onclick="stopGen()" title="Stop generation (Esc)"><svg class="ic" style="width:12px;height:12px;fill:currentColor;stroke:none" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
               <button class="send" id="sendBtn" onclick="sendMsg()">Send ↵</button>
             </div>
           </div>
@@ -931,6 +951,7 @@ let securityPolicy = localStorage.getItem("krater_security_policy") || "auto";
 if (!["review", "auto", "turbo"].includes(securityPolicy)) securityPolicy = "auto";
 let jsonMode = localStorage.getItem("krater_json_mode") === "1";
 let abortCtrl = null;
+let pendingPlanGate = null;
 let activeClientReqId = "";
 let engineIsLoaded = false;
 let renamingId = null;
@@ -1073,9 +1094,9 @@ function askUserQuestion(aiCard, question, options, signal){
     const slot = aiCard?.querySelector(".status-slot");
     if(!slot || signal?.aborted){ resolve("(cancelled by user)"); return; }
     const optHtml = (Array.isArray(options) && options.length)
-      ? `<div class="gate-opts">${options.slice(0, 6).map((o, i) => `<button class="gate-opt" data-opt="${i}">${esc(o)}</button>`).join("")}</div>`
+      ? `<div class="gate-opts">${options.slice(0, 6).map((o, i) => `<button class="gate-opt" data-opt="${i}"><span class="gate-num">${i + 1}</span><span>${esc(o)}</span></button>`).join("")}</div>`
       : "";
-    slot.innerHTML = `<div class="gate-card" style="margin:4px 0"><div class="gate-hdr"><span>Agent Question</span><span style="font-size:11px;color:#a5b4fc">Paused waiting for your reply</span></div><div class="gate-sub" style="color:#e5e7eb;font-size:13px">${esc(question)}</div>${optHtml}<div style="display:flex;gap:8px;align-items:center"><input class="gate-in" id="askUserIn" placeholder="Type your answer (or click an option above)..."><button class="send" id="askUserSend" style="padding:7px 14px;white-space:nowrap">Reply ↵</button></div></div>`;
+    slot.innerHTML = `<div class="gate-card" style="margin:4px 0"><div class="gate-hdr"><span>Question</span><span style="font-size:11px;color:var(--dim)">Waiting for your choice</span></div><div class="gate-sub">${esc(question)}</div>${optHtml}<div style="display:flex;gap:7px;align-items:center"><input class="gate-in" id="askUserIn" placeholder="Other..."><button class="send" id="askUserSend">Reply ↵</button></div></div>`;
     let settled = false;
     const cleanup = (val) => {
       if(settled) return;
@@ -1106,32 +1127,39 @@ function askPlanApproval(signal){
   return new Promise(resolve => {
     if(signal?.aborted){ resolve({action: "cancel", notes: ""}); return; }
     const card = document.createElement("div");
-    card.className = "gate-card";
-    card.innerHTML = `<div class="gate-hdr"><span>Plan Ready for Review</span><span style="font-size:11px;color:#34d399">Paused before Builder edits</span></div><div class="gate-sub">Review the Planner's steps above and answer any open questions (or leave blank to run as planned).</div><input class="gate-in" id="gateNotes" placeholder="Optional answers, preferences, or adjustments for Builder..."><div class="approve-acts"><button class="send" id="gateProceed" style="padding:7px 15px">Proceed to Builder →</button><button class="pill-btn" id="gateRevise" style="padding:7px 13px">Revise Plan</button><button class="pill-btn" id="gateCancel" style="padding:7px 13px">Stop Here</button></div>`;
+    card.className = "plan-gate";
+    card.innerHTML = `<div class="pg-left"><div class="pg-ico"><svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg></div><div class="pg-txt"><div class="pg-title">Implementation Plan</div><div class="pg-sub">Click Proceed to run Builder, or reply below with answers</div></div></div><div class="pg-acts"><button class="send" id="gateProceed">Proceed</button><button class="icon-pill" id="gateCancel" title="Stop after plan">×</button></div>`;
     messagesEl.appendChild(card);
     messagesEl.scrollTop = messagesEl.scrollHeight;
+    const cbox = document.querySelector(".cbox");
+    const prevPh = promptEl.placeholder;
+    const prevSend = document.getElementById("sendBtn").textContent;
+    if(cbox) cbox.classList.add("gate-active");
+    promptEl.placeholder = "Answer Planner's questions or request changes (Enter to send to Builder, or click Proceed above)...";
+    document.getElementById("sendBtn").textContent = "Reply ↵";
     let settled = false;
     const cleanup = (res) => {
       if(settled) return;
       settled = true;
+      pendingPlanGate = null;
       card.remove();
+      if(cbox) cbox.classList.remove("gate-active");
+      promptEl.placeholder = prevPh;
+      document.getElementById("sendBtn").textContent = prevSend;
       if(signal) signal.removeEventListener("abort", onAbort);
       resolve(res);
     };
+    pendingPlanGate = {
+      submitText: (txt) => {
+        if(/^\/revise\b/i.test(txt)) cleanup({action: "revise", notes: txt.replace(/^\/revise\s*/i, "").trim()});
+        else cleanup({action: "proceed", notes: txt});
+      },
+      cancel: () => cleanup({action: "cancel", notes: ""}),
+    };
     const onAbort = () => cleanup({action: "cancel", notes: ""});
     if(signal) signal.addEventListener("abort", onAbort, {once: true});
-    const inp = card.querySelector("#gateNotes");
-    card.querySelector("#gateProceed").onclick = () => cleanup({action: "proceed", notes: inp.value.trim()});
-    card.querySelector("#gateRevise").onclick = () => {
-      const notes = inp.value.trim();
-      if(!notes){ toast("Type what you want revised in the box first"); inp.focus(); return; }
-      cleanup({action: "revise", notes});
-    };
+    card.querySelector("#gateProceed").onclick = () => cleanup({action: "proceed", notes: promptEl.value.trim()});
     card.querySelector("#gateCancel").onclick = () => cleanup({action: "cancel", notes: ""});
-    inp.addEventListener("keydown", e => {
-      if(e.key === "Enter"){ e.preventDefault(); cleanup({action: "proceed", notes: inp.value.trim()}); }
-    });
-    setTimeout(() => inp.focus(), 30);
   });
 }
 function syncCfgBtnState(){
@@ -1300,7 +1328,7 @@ function syncThinkBtn(){
   if(tw) tw.style.opacity = isPipe ? "0.55" : "1";
   if(th) th.style.display = isPipe ? "inline" : "none";
   if(isPipe){
-    b.textContent = "Think: Per-Stage";
+    b.textContent = "Per-Stage";
     b.classList.add("on");
     b.title = `Specialist Pipeline active — each stage uses its own independent Think & Temp (click to edit in Params):\n• Planner: Think ${effortLabel(pipelineCfg.plan.effort)} (T:${pipelineCfg.plan.temp})\n• Builder: Think ${effortLabel(pipelineCfg.build.effort)} (T:${pipelineCfg.build.temp})` + (pipelineMode === "plan-build-review" ? `\n• Reviewer: Think ${effortLabel(pipelineCfg.review.effort)} (T:${pipelineCfg.review.temp})` : "");
     return;
@@ -2425,6 +2453,13 @@ async function handleSlashCommand(raw){
 async function sendMsg(){
   hideAc();
   let text=promptEl.value.trim();
+  // If paused at the Plan Review Gate, sending in the main composer answers Planner's questions and proceeds cleanly!
+  if(pendingPlanGate){
+    const gate = pendingPlanGate;
+    promptEl.value="";promptEl.style.height="38px";
+    gate.submitText(text);
+    return;
+  }
   if(!text&&!pendingImgs.length&&!pendingDocs.length) return;
   if(text.startsWith("/")){
     const handled = await handleSlashCommand(text);
@@ -2503,8 +2538,8 @@ async function runSpecialistPipeline(c){
 
   const myCtrl = new AbortController();
   abortCtrl = myCtrl;
-  document.getElementById("stopBtn").style.display = "inline-block";
-  document.getElementById("sendBtn").textContent = "Send Now ↵";
+  document.getElementById("stopBtn").style.display = "inline-flex";
+  document.getElementById("sendBtn").textContent = "Send ↵";
 
   try {
     // Stage 1: Planner (Read-Only exploration + concise implementation plan; loops if user clicks Revise Plan)
@@ -2697,8 +2732,8 @@ async function runSingleTurn(c, opts){
   const myCtrl = opts.sharedAbort || new AbortController();
   if(ownsCtrl){
     abortCtrl = myCtrl;
-    document.getElementById("stopBtn").style.display="inline-block";
-    document.getElementById("sendBtn").textContent="Send Now ↵";
+    document.getElementById("stopBtn").style.display="inline-flex";
+    document.getElementById("sendBtn").textContent="Send ↵";
   }
   const t0=performance.now();
   let tFirst=null, tFirstAnswer=null, tThinkStart=null, totalToks=0, totalGenMs=0, thinkLoopAborted=false, autoSteered=false;
